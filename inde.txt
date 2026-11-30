@@ -1,93 +1,87 @@
-================================================================================
-
-INSTRUCCIONES MAESTRAS PARA ANTIGRAVITY: DUELO EXTREMO (MADE BY XELA) - v2.0.0
-
-================================================================================
-
-
-
-DIRECTRIZ DE EJECUCION (OPTIMIZACION DE CREDITOS Y CONTEXTO):
-
-NO escanees todo el proyecto ni modifiques el motor de pelea (PhaserArena.tsx, 
-FightScene.ts), ni SoundManager.ts, ni LoadingScreen.tsx, ya que funcionan 
-perfectamente. 
-Edita UNICAMENTE los archivos listados en estas 4 tareas puntuales:
+OBJETIVO:
+Eliminar por completo el Navbar antiguo en las rutas del juego y unificar TODAS
+las pantallas autenticadas bajo un unico Shell Horizontal estilo Brawl Stars
+(`GameShell`), optimizado sin solapamientos en movil horizontal (360px de alto)
+y sin espacios vacios ni textos diminutos en PC (768px-1080p).
 
 --------------------------------------------------------------------------------
-TAREA 1: REDISEÑO DEL DASHBOARD HORIZONTAL (ESTILO BRAWL STARS / CYBER-ARCADE)
+1. UNIFICAR EL MARCO HORIZONTAL EN TODAS LAS RUTAS (`src/components/layout/GameShell.tsx`)
 --------------------------------------------------------------------------------
-Archivo a editar: `src/app/dashboard/page.tsx` (y `src/components/layout/Navbar.tsx` 
-si interfiere con la barra lateral).
-Reemplazar el disenio vertical actual por una interfaz horizontal de pantalla 
-completa (sin scroll vertical innecesario en paisaje), igual a la referencia:
-1. Barra Superior Compacta (Top Bar):
-   - Izquierda: Avatar del luchador activo + "Hola, [NombreUsuario]" (con boton 
-     lapiz para editar apodo) + "Luchador activo: [Nombre]".
-   - Centro: Estadisticas claras con iconos neon -> PUNTOS, VICTORIAS, RACHA.
-   - Derecha: Contador de Monedas Xela con boton `+` y acceso rapido a Perfil/Salir.
-2. Barra Lateral Izquierda (Sidebar de Navegacion Vertical Compacta):
-   - Logo pequenio arriba + botones con icono y texto corto: Inicio (activo con 
-     brillo cian), Arena, Luchadores, Tienda, Ranking, Perfil, Configuracion/Salir.
-3. Area Central y Derecha (Grid 2 Columnas en Horizontal):
-   - Tarjeta Principal (Izquierda, ~60% ancho): "Combate rapido" con etiqueta 
-     "Modo recomendado". Muestra el arte/avatar del luchador seleccionado vs el 
-     rival con un "VS" luminoso en el centro, selector rapido de personaje/dificultad 
-     y un gran boton cian brillante "JUGAR 1 VS 1 >" que inicia la pelea al instante.
-   - Columna Derecha (~40% ancho, 2 tarjetas apiladas):
-     * Arriba: "Recompensa diaria" con icono de regalo, contador/estado y boton 
-       dorado "Reclamar" (logica de reinicio diario a las 12:00 AM medianoche 
-       comparando fecha YYYY-MM-DD para sumar racha).
-     * Abajo: "Tienda" con icono de cofre morado y boton "Entrar ->".
-4. Fila Inferior (3 Tarjetas Compactas):
-   - "Crear sala" (boton azul), "Unirse" (boton morado), "Ranking Global" (boton dorado).
-5. Mantener intacta la lectura/escritura de Firestore con `{ merge: true }` y 
-   valores por defecto (`??`) para no perder monedas ni desbloqueos.
+Problema actual: Solo `/dashboard` tiene barra lateral; `/fighters`, `/shop`,
+`/ranking`, `/profile`, `/create-room` y `/join-room` cargan el `<Navbar />`
+vertical viejo.
+Solucion:
+1. Crear `src/components/layout/GameShell.tsx` con estructura fija de pantalla
+   completa: `h-dvh w-screen overflow-hidden flex flex-row bg-[#070B14] select-none`.
+2. Sidebar Izquierda fija (`w-16 sm:w-20 lg:w-48 shrink-0 h-full flex flex-col
+   justify-between border-r border-cyan-500/20 bg-[#0A0F1D]/95`):
+   - Arriba: Logo SVG compacto.
+   - Centro (navegacion):
+     * Inicio (`/dashboard`)
+     * Arena (`/arena` -> pantalla de modos de combate, NO entra directo a pelear)
+     * Luchadores (`/fighters`)
+     * Tienda (`/shop`)
+     * Ranking (`/ranking`)
+     * Perfil (`/profile`)
+   - Abajo: Boton Salir / Cerrar sesion.
+   - En movil horizontal (`< 1024px`), mostrar icono + etiqueta corta clara
+     (`text-[10px]`) sin desbordar ni abrir menus hamburguesa de pantalla completa.
+3. Columna Derecha (`flex-1 flex flex-col h-full min-w-0 overflow-hidden`):
+   - TopBar compacta (`h-11 lg:h-14 shrink-0 px-3 lg:px-6 flex items-center
+     justify-between border-b border-white/10`):
+     * Izquierda: Avatar + Nombre completo (sin cortar a "L...") + Luchador activo.
+     * Centro: PUNTOS, VICTORIAS, RACHA en pildoras compactas.
+     * Derecha: Monedas Xela + boton `+`, silencio audio y notificaciones.
+   - Area de Contenido (`flex-1 min-h-0 overflow-hidden` en `/dashboard`; y
+     `flex-1 min-h-0 overflow-y-auto overscroll-contain touch-pan-y p-3 lg:p-6`
+     en las subpaginas `/arena`, `/fighters`, `/shop`, `/ranking`, `/profile`).
+4. Envolver todas esas rutas con `GameShell` y eliminar `<Navbar />` de ellas.
 
 --------------------------------------------------------------------------------
-TAREA 2: CORREGIR INICIO DE SESION CON GOOGLE (WEB Y APK CAPACITOR)
+2. REDISEÑO FLUIDO DEL DASHBOARD SIN SCROLL Y SIN SOLAPAMIENTOS (`src/app/dashboard/page.tsx`)
 --------------------------------------------------------------------------------
-Archivos a revisar/editar: `src/lib/auth.ts` y `src/app/login/page.tsx` / `register/page.tsx`.
-1. En Web: Asegurar que `signInWithPopup(auth, googleProvider)` maneje bien el 
-   resultado y, si el navegador bloquea popups (como Firefox/movil), haga fallback 
-   automatico a `signInWithRedirect(auth, googleProvider)` + `getRedirectResult(auth)` 
-   al cargar la pagina.
-2. En APK Android (`Capacitor.isNativePlatform()`): `signInWithPopup` suele fallar 
-   en WebView de Android. Configurar el flujo para usar `signInWithRedirect` o 
-   manejar el error mostrando un mensaje claro si falta el SHA-1 en Firebase Console, 
-   y asegurar que tras autenticar cree/fusione el perfil en `users/{uid}` con 
-   `ensureUserProfile` y redirija a `/dashboard`.
+El contenido de `/dashboard` debe caber al 100% dentro de `flex-1 min-h-0` sin
+scroll vertical ni horizontal en NINGUN dispositivo:
+1. Grid principal: `h-full grid grid-cols-12 grid-rows-6 gap-2 lg:gap-4 p-2 lg:p-4`.
+2. Tarjeta Hero "Combate Rapido" (`col-span-8 row-span-4 relative flex flex-col
+   justify-between p-3 lg:p-6 rounded-2xl border border-cyan-500/30`):
+   - Cabecera en flujo normal (NO `position: absolute` encima de los personajes):
+     Titulo "COMBATE RAPIDO" + badge "MODO RECOMENDADO" a la izquierda; selector
+     de dificultad (`Facil`, `Medio`, `Dificil`) a la derecha.
+   - Centro (Escenario VS proporcional):
+     * Izquierda: Tarjeta grande del Luchador Activo con su ilustracion/avatar
+       escalado (`h-24 sm:h-28 lg:h-48`) y nombre debajo.
+     * Centro: Emblema `VS` brillante + recompensa (`+35 COINS`).
+     * Derecha: Tarjeta grande del Rival con su ilustracion/avatar escalado
+       (`h-24 sm:h-28 lg:h-48`) y flechas `< >` para cambiar rival rapido.
+   - Pie de tarjeta en flujo normal:
+     * Izquierda: Mini-selector horizontal de luchadores desbloqueados (`overflow-x-auto`).
+     * Derecha: Boton principal `JUGAR 1 VS 1 >` (`px-4 py-2 lg:px-8 lg:py-3.5
+       text-xs lg:text-base font-black`) que NUNCA se encima sobre los personajes.
+3. Columna Derecha (`col-span-4 row-span-4 flex flex-col gap-2 lg:gap-4`):
+   - Tarjeta Superior (`flex-1`): "Recompensa Diaria" con icono de regalo, racha
+     y boton dorado `Reclamar` (o contador `HH:MM:SS` legible).
+   - Tarjeta Inferior (`flex-1`): "Tienda" con icono de cofre y boton `Entrar ->`.
+4. Fila Inferior (`col-span-12 row-span-2 grid grid-cols-3 gap-2 lg:gap-4`):
+   - 3 tarjetas horizontales limpias sin textos cortados (`truncate` solo si es
+     necesario, usando `text-xs lg:text-base` para titulos y `text-[10px] lg:text-xs`
+     para subtitulos):
+     * "Crear Sala" -> lleva a `/create-room`
+     * "Unirse" -> lleva a `/join-room`
+     * "Ranking Global" -> lleva a `/ranking`
 
 --------------------------------------------------------------------------------
-TAREA 3: BOTON "VOLVER" INTELIGENTE EN PAGINAS LEGALES
+3. PAGINA DEDICADA DE ARENA (`src/app/arena/page.tsx`)
 --------------------------------------------------------------------------------
-Archivos a editar: `src/app/legal/terminos/page.tsx`, `src/app/legal/privacidad/page.tsx`, 
-`src/app/legal/cookies/page.tsx` (o su layout comun en `src/app/legal/layout.tsx`).
-1. Cambiar el enlace fijo `<Link href="/">Volver al inicio</Link>` por un boton 
-   que ejecute `router.back()` (de `next/navigation`).
-2. Si `window.history.length <= 1` (el usuario abrio el enlace directo en pestana 
-   nueva), entonces si hacer fallback a `router.push('/')` o `router.push('/dashboard')` 
-   si tiene sesion iniciada. Asi si venia del Login o del Dashboard, regresa 
-   exactamente donde estaba.
+Al pulsar "Arena" en la barra lateral, abrir `/arena` (dentro de `GameShell`) con
+3 tarjetas grandes horizontales para elegir modo antes de pelear:
+1. "Combate vs IA" (selector de luchador, rival, dificultad y boton Iniciar).
+2. "Duelo Privado 1v1" (botones Crear Sala / Unirse con codigo).
+3. "Modo Practica" (probar combos y movimientos del luchador activo).
 
 --------------------------------------------------------------------------------
-TAREA 4: BOTON ATRAS DE ANDROID CON HISTORIAL Y MODAL DE CONFIRMACION DE SALIDA
+4. COMPILACION Y VERIFICACION
 --------------------------------------------------------------------------------
-Archivo a editar: `src/components/layout/AndroidBackHandler.tsx`.
-1. Asegurar que `@capacitor/app` este instalado y escuchando el evento `backButton`.
-2. Cuando el usuario presione el boton fisico/gesto "Atras" en Android:
-   - Si hay algun modal abierto (LegalModal, etc.), cerrarlo primero.
-   - Si esta en una ruta secundaria (`/shop`, `/fighters`, `/ranking`, `/profile`, 
-     `/create-room`, `/join-room`, `/legal/*`), navegar atras dentro de la app 
-     (`router.back()` o `router.push('/dashboard')`) en lugar de cerrar la app.
-   - Si esta en `/fight`, pedir confirmacion para abandonar el combate hacia `/dashboard`.
-   - SOLO si esta en la pantalla raiz (`/dashboard` o `/login`), mostrar un modal 
-     estetico en pantalla: "¿Seguro que quieres salir de Duelo Extremo?" con 
-     botones "Cancelar" y "Salir" (`App.exitApp()`).
-
---------------------------------------------------------------------------------
-COMPILACION FINAL
---------------------------------------------------------------------------------
-Al terminar estas 4 tareas:
-1. Ejecutar `npm run typecheck && npm run build` (0 errores).
+1. Ejecutar `npm run typecheck && npm run build` y verificar 0 errores.
 2. Ejecutar `NEXT_PUBLIC_OFFLINE_APK=true npm run build && npx cap sync android`.
 ================================================================================

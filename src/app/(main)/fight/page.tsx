@@ -29,6 +29,7 @@ function FightContent() {
         const diff = (searchParams.get("difficulty") as AIDifficulty) || "medium";
         const p1 = searchParams.get("p1") || "kai";
         const p2 = searchParams.get("p2") || "nova";
+        const isPractice = searchParams.get("practice") === "1";
         const oppChar = getCharacterById(p2);
 
         setMatchConfig({
@@ -36,7 +37,7 @@ function FightContent() {
           difficulty: diff,
           playerFighterId: p1,
           opponentFighterId: p2,
-          opponentName: `IA ${oppChar.name}`,
+          opponentName: isPractice ? `Práctica vs ${oppChar.name}` : `IA ${oppChar.name}`,
         });
       } else if (paramMode === "multiplayer") {
         const rawRoom = searchParams.get("room");
