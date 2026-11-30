@@ -9,7 +9,7 @@ export function Footer() {
         <div className="flex items-center gap-3">
           <Logo size="xs" />
           <span className="text-xs text-zinc-500">
-            © {new Date().getFullYear()} Xela. Todos los derechos reservados.
+            © {new Date().getFullYear()} Duelo Extremo — Made by Xela. Todos los derechos reservados.
           </span>
         </div>
 

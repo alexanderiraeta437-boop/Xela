@@ -2,13 +2,10 @@
 
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
-import {
-  startDashboardMusic,
-  stopDashboardMusic,
-  unlockBattleAudio,
-} from "@/lib/battleAudio";
+import { soundManager } from "@/game/SoundManager";
+import { setMuted as setSynthMuted, setVolume as setSynthVolume, stopBattleMusic, stopDashboardMusic } from "@/lib/battleAudio";
 
-const DASHBOARD_AUDIO_ROUTES = [
+const LOBBY_AUDIO_ROUTES = [
   "/dashboard",
   "/fighters",
   "/ranking",
@@ -19,32 +16,42 @@ const DASHBOARD_AUDIO_ROUTES = [
 ];
 
 /**
- * Mantiene la música ambiental suave del Dashboard en bucle al navegar por las vistas
- * principales, desbloqueando el AudioContext ante la primera interacción del usuario.
+ * Sincroniza SoundManager (Howler.js) entre el Lobby (`lobby_bgm.mp3`) y la Arena (`/fight`),
+ * desbloqueando el audio al primer toque/tecla y manteniendo los niveles de volumen.
  */
 export function MainAudioManager() {
   const pathname = usePathname();
 
   useEffect(() => {
-    const isDashboardRoute = DASHBOARD_AUDIO_ROUTES.some((route) =>
+    stopDashboardMusic();
+    return soundManager.subscribe((state) => {
+      setSynthMuted(state.muted);
+      setSynthVolume(state.sfxVolume);
+    });
+  }, []);
+
+  useEffect(() => {
+    const isLobbyRoute = LOBBY_AUDIO_ROUTES.some((route) =>
       pathname?.startsWith(route)
     );
 
-    if (isDashboardRoute) {
-      startDashboardMusic();
+    if (isLobbyRoute) {
+      soundManager.stopBattleBgm();
+      soundManager.startLobbyBgm();
     } else if (pathname?.startsWith("/fight")) {
-      stopDashboardMusic();
+      stopBattleMusic();
+      soundManager.stopLobbyBgm();
     }
   }, [pathname]);
 
   useEffect(() => {
     const handleUnlock = () => {
-      unlockBattleAudio();
-      const isDashboardRoute = DASHBOARD_AUDIO_ROUTES.some((route) =>
+      soundManager.unlock();
+      const isLobbyRoute = LOBBY_AUDIO_ROUTES.some((route) =>
         pathname?.startsWith(route)
       );
-      if (isDashboardRoute) {
-        startDashboardMusic();
+      if (isLobbyRoute && soundManager.getState().activeBgm === "none") {
+        soundManager.startLobbyBgm();
       }
     };
 

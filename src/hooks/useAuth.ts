@@ -9,6 +9,7 @@ import {
   saveCachedUserProfile,
   syncPendingOfflineProgress,
 } from "@/lib/firestore";
+import { ensureFirebasePersistence } from "@/lib/persistence";
 import { createCachedAuthUser, getCachedSession } from "@/lib/session";
 import { useAuthStore } from "@/stores/useAuthStore";
 
@@ -23,6 +24,8 @@ export function useAuthSync(): void {
     useAuthStore();
 
   useEffect(() => {
+    void ensureFirebasePersistence();
+
     // Hidratación inmediata desde `xela_cached_session` antes de que Firebase Auth responda
     const bootSession = getCachedSession();
     if (bootSession) {

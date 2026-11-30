@@ -29,6 +29,7 @@ import {
   toggleMute,
   unlockBattleAudio,
 } from "@/lib/battleAudio";
+import { soundManager } from "@/game/SoundManager";
 import { cn } from "@/lib/utils";
 
 const NAV_ITEMS = [
@@ -115,6 +116,7 @@ export function Navbar() {
                 onClick={() => {
                   unlockBattleAudio();
                   toggleMute();
+                  soundManager.toggleMute();
                 }}
                 className={cn(
                   "h-9 w-9",

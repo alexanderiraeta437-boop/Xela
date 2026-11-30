@@ -1,0 +1,180 @@
+================================================================================
+ESPECIFICACION TECNICA Y PROMPT MAESTRO: DUELO EXTREMO (MADE BY XELA) - v2.0.0
+================================================================================
+
+1. OBJETIVO GENERAL
+Transformar el proyecto actual (desplegado en xela-omega.vercel.app y compilado con 
+Capacitor para Android) en el videojuego independiente "Duelo Extremo (Made by Xela)", 
+eliminando elementos obsoletos del portal antiguo y conservando al 100% la 
+configuracion de Firebase, Capacitor (carpeta android/) y los datos previos de 
+todos los usuarios registrados.
+
+--------------------------------------------------------------------------------
+2. SEGURIDAD DE DATOS Y SESION PERSISTENTE (SIN PERDIDA DE PROGRESO)
+--------------------------------------------------------------------------------
+- Proyecto Firebase: Mantener intacto src/lib/firebase.ts y la coleccion users/{uid}.
+- Persistencia de Sesion: Configurar browserLocalPersistence en Firebase Auth y 
+  enableIndexedDbPersistence en Firestore para que la sesion quede guardada y el 
+  juego funcione tanto CON internet como SIN internet (modo offline).
+- Migracion Segura: Al leer o guardar datos del usuario, usar SIEMPRE la opcion 
+  { merge: true } y operadores de respaldo (??) para no borrar monedas, nivel, 
+  victorias ni inventario comprado en versiones anteriores:
+    * coins: docData.coins ?? 0
+    * level: docData.level ?? 1
+    * wins: docData.wins ?? 0
+    * points: docData.points ?? 1000
+    * inventory: docData.inventory ?? []
+    * streak: docData.streak ?? 0
+    * lastClaimDate: docData.lastClaimDate ?? ""
+    * legalAccepted: docData.legalAccepted ?? false
+- Conservar los mismos IDs internos de personajes y accesorios en la tienda.
+
+--------------------------------------------------------------------------------
+3. ORIENTACION HORIZONTAL Y COMPATIBILIDAD MULTIPLATAFORMA
+--------------------------------------------------------------------------------
+- Web PC: Interfaz panoramica 16:9 adaptable con controles de teclado (WASD / Flechas 
+  para mover/saltar; J, K, L o Z, X, C para Golpe Sencillo, Golpe Fuerte y K.O.).
+- Web Movil y APK Android:
+    * Bloquear orientacion en horizontal (landscape) en android/app/src/main/AndroidManifest.xml 
+      (android:screenOrientation="sensorLandscape") y mediante Screen Orientation API en web.
+    * Si un usuario abre el juego desde navegador movil en vertical, mostrar un aviso 
+      visual animado pidiendo girar el telefono a horizontal.
+    * Controles Tactiles (MobileControls.tsx): Cruceta direccional a la izquierda; 
+      boton de Salto y 3 botones de ataque bien diferenciados a la derecha (Sencillo, 
+      Fuerte y K.O. con indicador de carga).
+
+--------------------------------------------------------------------------------
+4. PANTALLA DE CARGA Y SISTEMA DE AUTO-ACTUALIZACION (APK)
+--------------------------------------------------------------------------------
+- Pantalla de Carga (src/components/loading/LoadingScreen.tsx):
+    * Estetica dark-mode neon (azul cian electrico y rojo carmesi).
+    * Encabezado: "XELA PRESENTA" (izquierda) y "COMBATE - DEMUESTRA - GANA" (derecha).
+    * Titulo central: "DUELO EXTREMO".
+    * Barra de carga real de 0% a 100% que precarga sprites y los 7 archivos .mp3, 
+      acompanada de consejos rotativos en la parte inferior.
+- Sistema de Actualizacion Remota (src/components/lobby/UpdateModal.tsx):
+    * Archivo src/lib/version.ts con APP_VERSION = "2.0.0".
+    * Al iniciar con conexion a internet, consultar Firestore en: 
+      apps_config/duelo_extremo -> { latestVersion, apkUrl, forceUpdate, changelog }.
+    * Si latestVersion > APP_VERSION, mostrar modal con boton "Actualizar APK" que 
+      abra apkUrl usando @capacitor/browser (o window.open en web). Si no hay internet, 
+      omitir la comprobacion y permitir jugar offline.
+
+--------------------------------------------------------------------------------
+5. NUEVO LOBBY Y RECOMPENSA DIARIA A MEDIANOCHE
+--------------------------------------------------------------------------------
+- Diseno del Lobby (src/components/lobby/Dashboard.tsx):
+    * Barra lateral izquierda con iconos: Inicio, Arena, Luchadores, Tienda, Ranking, 
+      Perfil y Configuracion (incluyendo control de volumen de musica y efectos).
+    * Barra superior con avatar, saludo ("Hola, [Nombre/ID]"), luchador activo, 
+      Puntos, Victorias, Racha, Monedas y boton de cuenta.
+    * Panel central destacado: "Combate Rapido - JUGAR 1 VS 1" con vista previa de 
+      los luchadores enfrentados.
+    * Paneles secundarios: Recompensa Diaria, Tienda, Crear Sala, Unirse y Ranking Global.
+- Recompensa Diaria (DailyRewardCard.tsx):
+    * Reinicio exacto a las 12:00 AM (00:00 hora local) comparando la fecha calendario 
+      actual (YYYY-MM-DD) contra lastClaimDate.
+    * Si reclama en dias consecutivos, suma +1 a la racha y aumenta las monedas; si 
+      pasa mas de 1 dia calendario sin entrar, la racha vuelve a 1 al reclamar.
+
+--------------------------------------------------------------------------------
+6. ARENA DE COMBATE, ACCESORIOS Y GESTOR DE AUDIO (.MP3)
+--------------------------------------------------------------------------------
+- Reglas de Combate (Al mejor de 3 rondas):
+    * Gana el combate el primero en conseguir 2 rondas ganadas (2-0 termina el duelo; 
+      1-1 activa la Ronda 3 de desempate).
+    * HUD superior con retratos neon, nombres, barras de vida, indicadores de rondas 
+      ganadas y temporizador central de 99 segundos.
+- Accesorios Llamativos:
+    * Renderizar los accesorios equipados en una capa superior del personaje con 
+      filtro de brillo/contorno neon (drop-shadow / glow) y ligero escalado para que 
+      resalten claramente sobre el escenario sin romper el estilo 2D.
+- Gestor de Audio con Howler.js (src/game/SoundManager.ts):
+    * Rutas en public/assets/audio/:
+        1. intro.mp3        -> Suena 1 vez al llegar al 100% de carga.
+        2. lobby_bgm.mp3    -> Inicia al terminar intro.mp3 en bucle infinito (loop: true).
+        3. bell.mp3         -> Suena al presionar "JUGAR 1 VS 1".
+        4. battle_bgm.mp3   -> Inicia al entrar a la arena en bucle (loop: true).
+        5. hit_light.mp3    -> Golpe sencillo.
+        6. hit_heavy.mp3    -> Golpe fuerte.
+        7. ko_voice.mp3     -> Al derrotar al rival en cada ronda (K.O.).
+
+--------------------------------------------------------------------------------
+7. ASPECTOS LEGALES (TERMINOS, PRIVACIDAD, COOKIES) Y SEO PARA GOOGLE
+--------------------------------------------------------------------------------
+- Modal Legal y Cookies (src/components/legal/LegalModal.tsx):
+    * Mostrar aviso de Cookies y aceptacion de Terminos de Uso y Politica de 
+      Privacidad la primera vez que entra un usuario (guardando aceptacion en 
+      localStorage y en Firestore legalAccepted: true).
+    * Incluir enlaces accesibles desde Configuracion/Footer para leer en cualquier 
+      momento los Terminos y Condiciones, Politica de Privacidad (uso de datos de 
+      Xela ID/Firebase) y Politica de Cookies.
+- Optimizacion SEO (src/app/layout.tsx, public/robots.txt, public/sitemap.xml):
+    * Configurar metadata completa en Next.js: title ("Duelo Extremo | Juego de 
+      Peleas 1v1 Online y Offline - Made by Xela"), description, keywords, OpenGraph 
+      (imagen de portada), canonical URL (https://xela-omega.vercel.app) y datos 
+      estructurados JSON-LD de tipo VideoGame para posicionamiento en Google.
+
+--------------------------------------------------------------------------------
+8. PROMPT LISTO PARA COPIAR Y PEGAR EN ANTIGRAVITY
+--------------------------------------------------------------------------------
+Copia y pega el siguiente texto en Antigravity dentro de tu proyecto actual:
+
+"Actualiza este proyecto completo a 'Duelo Extremo (Made by Xela)' v2.0.0. Elimina 
+las vistas antiguas del portal web que ya no se usaran, pero MANTIENE INTACTOS 
+src/lib/firebase.ts, la carpeta android/ de Capacitor y la estructura de colecciones 
+de Firestore para conservar el 100% del progreso (monedas, nivel, inventario, IDs) 
+de los usuarios actuales. Implementa lo siguiente:
+
+1. INSTALACION Y AUDIO: Instala howler y @types/howler. Crea src/game/SoundManager.ts 
+usando los archivos de public/assets/audio/: intro.mp3 al terminar la carga, 
+lobby_bgm.mp3 en bucle continuo en el lobby, bell.mp3 al pulsar Jugar 1 vs 1, 
+battle_bgm.mp3 en bucle en la arena, y hit_light.mp3, hit_heavy.mp3 y ko_voice.mp3 
+en combate. Incluye boton de silencio/volumen en Configuracion.
+
+2. CARGA Y AUTO-ACTUALIZACION: Crea src/components/loading/LoadingScreen.tsx con 
+estetica cyber-neon (azul cian y rojo), titulo 'DUELO EXTREMO', 'XELA PRESENTA', 
+barra de 0% a 100% y consejos. Crea src/lib/version.ts ('2.0.0') y 
+src/components/lobby/UpdateModal.tsx conectado a Firestore (apps_config/duelo_extremo) 
+para notificar y descargar nuevas APKs cuando haya internet, permitiendo jugar 
+offline si no hay conexion.
+
+3. ORIENTACION HORIZONTAL Y CONTROLES: Configura orientacion landscape en 
+AndroidManifest.xml y aviso de girar pantalla en web movil vertical. En combate, 
+habilita controles de teclado en PC y controles tactiles en movil/APK con cruceta 
+a la izquierda y salto + 3 botones de ataque (Sencillo, Fuerte, K.O.) a la derecha.
+
+4. NUEVO LOBBY Y RECOMPENSA A MEDIANOCHE: Construye el Dashboard con barra lateral 
+(Inicio, Arena, Luchadores, Tienda, Ranking, Perfil, Configuracion), barra superior 
+de estadisticas y tarjeta central 'JUGAR 1 VS 1'. Implementa DailyRewardCard.tsx 
+con reinicio diario exacto a las 12:00 AM (comparando fecha YYYY-MM-DD) y suma de racha.
+
+5. COMBATE AL MEJOR DE 3 Y ACCESORIOS: Configura las peleas al mejor de 3 rondas 
+(gana el primero en llegar a 2; solo hay ronda 3 si van 1-1). Anade brillo/contorno 
+neon a los accesorios equipados para que destaquen visualmente. Asegura que todas 
+las lecturas/escrituras en Firestore usen { merge: true }, valores por defecto (??) 
+y persistencia offline.
+
+6. LEGAL Y SEO: Agrega modal de aceptacion de Cookies, Terminos y Condiciones y 
+Politica de Privacidad (persistente en localStorage y Firestore), ademas de 
+metadatos SEO completos, JSON-LD de VideoGame, robots.txt y sitemap.xml en Next.js."
+
+--------------------------------------------------------------------------------
+9. COMANDOS PARA SINCRONIZAR CON GITHUB, VERCEL Y GENERAR LA NUEVA APK
+--------------------------------------------------------------------------------
+Una vez que Antigravity termine de aplicar los cambios:
+
+1. Probar en local:
+   npm run dev
+
+2. Subir cambios a GitHub (despliega automaticamente en xela-omega.vercel.app):
+   git add .
+   git commit -m "Release v2.0.0: Duelo Extremo Made by Xela"
+   git push origin main
+
+3. Compilar y sincronizar la nueva APK para Android:
+   npm run build
+   npx cap sync android
+   npx cap open android
+   (En Android Studio: Build -> Build Bundle(s) / APK(s) -> Build APK(s))
+================================================================================

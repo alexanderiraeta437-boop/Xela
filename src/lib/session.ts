@@ -4,79 +4,146 @@ import { DEFAULT_FREE_AVATAR_ID } from "@/constants/avatars";
 import type { UserProfile } from "@/types";
 
 export const CACHED_SESSION_KEY = "xela_cached_session";
+export const LEGAL_ACCEPTED_KEY = "duelo_extremo_legal_accepted";
+
+/**
+ * Devuelve la fecha calendario local en formato YYYY-MM-DD.
+ */
+export function getLocalCalendarDate(ms = Date.now()): string {
+  const date = new Date(ms);
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
 
 /**
  * Normaliza un perfil garantizando que todos los campos de sesión, economía,
- * artefactos y avatares existan incluso en cuentas antiguas o respuestas parciales.
+ * artefactos, avatares y migración segura existan incluso en cuentas antiguas.
  */
 export function normalizeUserProfile(
   raw: Partial<UserProfile> & { uid: string }
 ): UserProfile {
+  const docData = raw;
+
   const unlockedFighters =
-    Array.isArray(raw.unlockedFighters) && raw.unlockedFighters.length > 0
-      ? Array.from(new Set([...DEFAULT_FIGHTER_IDS, ...raw.unlockedFighters]))
+    Array.isArray(docData.unlockedFighters) && docData.unlockedFighters.length > 0
+      ? Array.from(new Set([...DEFAULT_FIGHTER_IDS, ...docData.unlockedFighters]))
       : [...DEFAULT_FIGHTER_IDS];
 
-  const unlockedAvatars = Array.isArray(raw.unlockedAvatars)
-    ? Array.from(new Set([DEFAULT_FREE_AVATAR_ID, ...raw.unlockedAvatars]))
+  const unlockedAvatars = Array.isArray(docData.unlockedAvatars)
+    ? Array.from(new Set([DEFAULT_FREE_AVATAR_ID, ...docData.unlockedAvatars]))
     : [DEFAULT_FREE_AVATAR_ID];
 
   const avatarId =
-    raw.avatarId && unlockedAvatars.includes(raw.avatarId)
-      ? raw.avatarId
+    docData.avatarId && unlockedAvatars.includes(docData.avatarId)
+      ? docData.avatarId
       : DEFAULT_FREE_AVATAR_ID;
 
-  const ownedArtifacts = Array.isArray(raw.ownedArtifacts)
-    ? Array.from(new Set(raw.ownedArtifacts))
-    : [];
+  const rawOwned = docData.ownedArtifacts ?? docData.inventory ?? [];
+  const rawInventory = docData.inventory ?? docData.ownedArtifacts ?? [];
+  const mergedArtifacts = Array.from(
+    new Set([
+      ...(Array.isArray(rawOwned) ? rawOwned : []),
+      ...(Array.isArray(rawInventory) ? rawInventory : []),
+    ])
+  );
 
   const equippedArtifacts: Record<string, string[]> = {};
-  if (raw.equippedArtifacts && typeof raw.equippedArtifacts === "object") {
-    for (const [fighterId, list] of Object.entries(raw.equippedArtifacts)) {
+  if (docData.equippedArtifacts && typeof docData.equippedArtifacts === "object") {
+    for (const [fighterId, list] of Object.entries(docData.equippedArtifacts)) {
       if (Array.isArray(list)) {
         equippedArtifacts[fighterId] = Array.from(new Set(list));
       }
     }
   }
 
+  const rawPoints = docData.rankingPoints ?? docData.points ?? 1000;
+  const rankingPoints =
+    typeof rawPoints === "number" && Number.isFinite(rawPoints)
+      ? Math.max(0, Math.floor(rawPoints))
+      : 1000;
+
+  const rawCoins = docData.coins ?? 0;
+  const coins =
+    typeof rawCoins === "number" && Number.isFinite(rawCoins)
+      ? Math.max(0, Math.floor(rawCoins))
+      : 0;
+
+  const rawWins = docData.wins ?? 0;
+  const wins =
+    typeof rawWins === "number" && Number.isFinite(rawWins)
+      ? Math.max(0, Math.floor(rawWins))
+      : 0;
+
+  const rawLosses = docData.losses ?? 0;
+  const losses =
+    typeof rawLosses === "number" && Number.isFinite(rawLosses)
+      ? Math.max(0, Math.floor(rawLosses))
+      : 0;
+
+  const rawWinStreak = docData.winStreak ?? 0;
+  const winStreak =
+    typeof rawWinStreak === "number" && Number.isFinite(rawWinStreak)
+      ? Math.max(0, Math.floor(rawWinStreak))
+      : 0;
+
+  const rawLevel = docData.level ?? Math.max(1, Math.floor(wins / 3) + 1);
+  const level =
+    typeof rawLevel === "number" && Number.isFinite(rawLevel)
+      ? Math.max(1, Math.floor(rawLevel))
+      : 1;
+
+  const rawStreak = docData.streak ?? docData.loginStreak ?? 0;
+  const streak =
+    typeof rawStreak === "number" && Number.isFinite(rawStreak)
+      ? Math.max(0, Math.floor(rawStreak))
+      : 0;
+
+  const lastClaimTimestamp =
+    typeof docData.lastClaimTimestamp === "number" &&
+    Number.isFinite(docData.lastClaimTimestamp)
+      ? docData.lastClaimTimestamp
+      : null;
+
+  const lastClaimDate =
+    typeof docData.lastClaimDate === "string" && docData.lastClaimDate.trim()
+      ? docData.lastClaimDate.trim()
+      : lastClaimTimestamp
+        ? getLocalCalendarDate(lastClaimTimestamp)
+        : "";
+
+  const legalLocal =
+    typeof window !== "undefined" &&
+    localStorage.getItem(LEGAL_ACCEPTED_KEY) === "true";
+
   return {
-    uid: raw.uid,
-    email: typeof raw.email === "string" ? raw.email : "",
+    uid: docData.uid,
+    email: typeof docData.email === "string" ? docData.email : "",
     displayName:
-      typeof raw.displayName === "string" && raw.displayName.trim()
-        ? raw.displayName.trim()
+      typeof docData.displayName === "string" && docData.displayName.trim()
+        ? docData.displayName.trim()
         : "Luchador",
     avatarId,
-    wins: typeof raw.wins === "number" && Number.isFinite(raw.wins) ? raw.wins : 0,
-    losses:
-      typeof raw.losses === "number" && Number.isFinite(raw.losses) ? raw.losses : 0,
-    winStreak:
-      typeof raw.winStreak === "number" && Number.isFinite(raw.winStreak)
-        ? raw.winStreak
-        : 0,
+    level,
+    wins,
+    losses,
+    winStreak,
     unlockedFighters,
-    rankingPoints:
-      typeof raw.rankingPoints === "number" && Number.isFinite(raw.rankingPoints)
-        ? raw.rankingPoints
-        : 1000,
-    coins:
-      typeof raw.coins === "number" && Number.isFinite(raw.coins)
-        ? Math.max(0, Math.floor(raw.coins))
-        : 0,
-    loginStreak:
-      typeof raw.loginStreak === "number" && Number.isFinite(raw.loginStreak)
-        ? Math.max(0, Math.floor(raw.loginStreak))
-        : 0,
-    lastClaimTimestamp:
-      typeof raw.lastClaimTimestamp === "number" &&
-      Number.isFinite(raw.lastClaimTimestamp)
-        ? raw.lastClaimTimestamp
-        : null,
-    ownedArtifacts,
+    rankingPoints,
+    points: rankingPoints,
+    coins,
+    loginStreak: streak,
+    streak,
+    lastClaimDate,
+    lastClaimTimestamp,
+    ownedArtifacts: mergedArtifacts,
+    inventory: mergedArtifacts,
     equippedArtifacts,
     unlockedAvatars,
-    createdAt: raw.createdAt ?? null,
-    lastLogin: raw.lastLogin ?? null,
+    legalAccepted: (docData.legalAccepted ?? false) || legalLocal,
+    createdAt: docData.createdAt ?? null,
+    lastLogin: docData.lastLogin ?? null,
   };
 }
 

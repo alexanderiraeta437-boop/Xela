@@ -65,11 +65,11 @@ export function Logo({
               TEXT_SIZE_MAP[size]
             )}
           >
-            XELA
+            DUELO EXTREMO
           </span>
           {(size === "lg" || size === "xl") && (
             <span className="mt-1 text-[11px] font-medium tracking-[0.34em] text-zinc-400 uppercase">
-              ARENA 1V1
+              MADE BY XELA
             </span>
           )}
         </div>

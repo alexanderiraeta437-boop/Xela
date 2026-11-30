@@ -2,7 +2,6 @@ import {
   doc,
   getDoc,
   setDoc,
-  updateDoc,
   collection,
   query,
   orderBy,
@@ -12,6 +11,7 @@ import {
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { db } from "./firebase";
+import { ensureFirebasePersistence } from "./persistence";
 import {
   CHARACTERS,
   DEFAULT_FIGHTER_IDS,
@@ -24,11 +24,18 @@ import {
 } from "@/constants/avatars";
 import { getArtifactById } from "@/constants/artifacts";
 import {
+  LEGAL_ACCEPTED_KEY,
   getCachedSession,
+  getLocalCalendarDate,
   normalizeUserProfile,
   saveCachedSession,
 } from "@/lib/session";
-import type { AIDifficulty, FightMode, UserProfile } from "@/types";
+import type {
+  AIDifficulty,
+  AppUpdateConfig,
+  FightMode,
+  UserProfile,
+} from "@/types";
 
 const USERS_COLLECTION = "users";
 const CACHE_PREFIX = "xela_cached_profile_";
@@ -109,8 +116,9 @@ async function persistProfileChanges(
   }
 
   try {
+    await ensureFirebasePersistence();
     const ref = doc(db, USERS_COLLECTION, normalized.uid);
-    await updateDoc(ref, firestoreFields);
+    await setDoc(ref, firestoreFields, { merge: true });
     markPendingSync(normalized.uid, false);
   } catch (err) {
     console.warn("Sin conexión al guardar en Firestore, encolado localmente:", err);
@@ -135,18 +143,21 @@ export async function syncPendingOfflineProgress(
     return null;
   }
 
+  await ensureFirebasePersistence();
   const ref = doc(db, USERS_COLLECTION, uid);
   const snap = await getDoc(ref);
 
   if (snap.exists()) {
+    const docData = snap.data() as Partial<UserProfile>;
     const remote = normalizeUserProfile({
-      ...(snap.data() as Partial<UserProfile>),
+      ...docData,
       uid,
     });
 
     const mergedWins = Math.max(remote.wins, localProfile.wins);
     const mergedLosses = Math.max(remote.losses, localProfile.losses);
     const mergedPoints = localProfile.rankingPoints;
+    const mergedLevel = Math.max(remote.level, localProfile.level);
     const mergedStreak = localProfile.winStreak;
     const mergedFighters = Array.from(
       new Set([
@@ -155,7 +166,12 @@ export async function syncPendingOfflineProgress(
       ])
     );
     const mergedOwnedArtifacts = Array.from(
-      new Set([...(remote.ownedArtifacts ?? []), ...(localProfile.ownedArtifacts ?? [])])
+      new Set([
+        ...(remote.ownedArtifacts ?? []),
+        ...(remote.inventory ?? []),
+        ...(localProfile.ownedArtifacts ?? []),
+        ...(localProfile.inventory ?? []),
+      ])
     );
     const mergedUnlockedAvatars = Array.from(
       new Set([
@@ -167,35 +183,46 @@ export async function syncPendingOfflineProgress(
 
     const localClaimTs = localProfile.lastClaimTimestamp ?? 0;
     const remoteClaimTs = remote.lastClaimTimestamp ?? 0;
-    const useLocalClaim = localClaimTs >= remoteClaimTs;
+    const useLocalClaim =
+      localProfile.lastClaimDate >= remote.lastClaimDate &&
+      localClaimTs >= remoteClaimTs;
 
     const mergedLastClaim = useLocalClaim
       ? localProfile.lastClaimTimestamp
       : remote.lastClaimTimestamp;
+    const mergedLastClaimDate = useLocalClaim
+      ? localProfile.lastClaimDate
+      : remote.lastClaimDate;
     const mergedLoginStreak = useLocalClaim
-      ? localProfile.loginStreak
-      : remote.loginStreak;
+      ? localProfile.streak
+      : remote.streak;
 
     const payload = {
       displayName: localProfile.displayName,
       avatarId: mergedUnlockedAvatars.includes(localProfile.avatarId)
         ? localProfile.avatarId
         : DEFAULT_FREE_AVATAR_ID,
+      level: mergedLevel,
       wins: mergedWins,
       losses: mergedLosses,
       winStreak: mergedStreak,
       rankingPoints: mergedPoints,
+      points: mergedPoints,
       unlockedFighters: mergedFighters,
       coins: localProfile.coins,
       loginStreak: mergedLoginStreak,
+      streak: mergedLoginStreak,
+      lastClaimDate: mergedLastClaimDate,
       lastClaimTimestamp: mergedLastClaim,
       ownedArtifacts: mergedOwnedArtifacts,
+      inventory: mergedOwnedArtifacts,
       equippedArtifacts: localProfile.equippedArtifacts,
       unlockedAvatars: mergedUnlockedAvatars,
+      legalAccepted: remote.legalAccepted || localProfile.legalAccepted,
       lastLogin: serverTimestamp(),
     };
 
-    await updateDoc(ref, payload);
+    await setDoc(ref, payload, { merge: true });
 
     const mergedProfile = normalizeUserProfile({
       ...remote,
@@ -221,11 +248,13 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
   }
 
   try {
+    await ensureFirebasePersistence();
     const ref = doc(db, USERS_COLLECTION, uid);
     const snap = await getDoc(ref);
     if (!snap.exists()) return getCachedUserProfile(uid);
+    const docData = snap.data() as Partial<UserProfile>;
     const profile = normalizeUserProfile({
-      ...(snap.data() as Partial<UserProfile>),
+      ...docData,
       uid,
     });
     saveCachedUserProfile(profile);
@@ -236,7 +265,8 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
 }
 
 /**
- * Garantiza que exista el documento `users/{uid}` en Firestore y actualiza `lastLogin`.
+ * Garantiza que exista el documento `users/{uid}` en Firestore, realiza migración segura
+ * con `{ merge: true }` y operadores `??`, y actualiza `lastLogin`.
  */
 export async function ensureUserProfile(
   user: User,
@@ -247,17 +277,37 @@ export async function ensureUserProfile(
     if (cached) return cached;
   }
 
+  await ensureFirebasePersistence();
   const ref = doc(db, USERS_COLLECTION, user.uid);
   const snap = await getDoc(ref);
 
   if (snap.exists()) {
-    await updateDoc(ref, {
-      lastLogin: serverTimestamp(),
-    });
+    const docData = snap.data() as Partial<UserProfile>;
     const normalized = normalizeUserProfile({
-      ...(snap.data() as Partial<UserProfile>),
+      ...docData,
       uid: user.uid,
     });
+
+    // Migración segura sin borrar monedas, nivel, victorias ni inventario previos
+    await setDoc(
+      ref,
+      {
+        coins: docData.coins ?? normalized.coins ?? 0,
+        level: docData.level ?? normalized.level ?? 1,
+        wins: docData.wins ?? 0,
+        points: docData.points ?? docData.rankingPoints ?? 1000,
+        rankingPoints: docData.rankingPoints ?? docData.points ?? 1000,
+        inventory: docData.inventory ?? docData.ownedArtifacts ?? [],
+        ownedArtifacts: docData.ownedArtifacts ?? docData.inventory ?? [],
+        streak: docData.streak ?? docData.loginStreak ?? 0,
+        loginStreak: docData.loginStreak ?? docData.streak ?? 0,
+        lastClaimDate: docData.lastClaimDate ?? normalized.lastClaimDate ?? "",
+        legalAccepted: docData.legalAccepted ?? normalized.legalAccepted ?? false,
+        lastLogin: serverTimestamp(),
+      },
+      { merge: true }
+    );
+
     saveCachedUserProfile(normalized);
     return normalized;
   }
@@ -273,22 +323,30 @@ export async function ensureUserProfile(
     email: user.email ?? "",
     displayName: fallbackName,
     avatarId: AVATARS[0].id,
+    level: 1,
     wins: 0,
     losses: 0,
     winStreak: 0,
     unlockedFighters: [...DEFAULT_FIGHTER_IDS],
     rankingPoints: 1000,
+    points: 1000,
     coins: 0,
     loginStreak: 0,
+    streak: 0,
+    lastClaimDate: "",
     lastClaimTimestamp: null,
     ownedArtifacts: [] as string[],
+    inventory: [] as string[],
     equippedArtifacts: {} as Record<string, string[]>,
     unlockedAvatars: [DEFAULT_FREE_AVATAR_ID],
+    legalAccepted:
+      typeof window !== "undefined" &&
+      localStorage.getItem(LEGAL_ACCEPTED_KEY) === "true",
     createdAt: serverTimestamp(),
     lastLogin: serverTimestamp(),
   };
 
-  await setDoc(ref, newProfileDoc);
+  await setDoc(ref, newProfileDoc, { merge: true });
   const created = normalizeUserProfile({
     ...newProfileDoc,
     createdAt: Date.now(),
@@ -425,22 +483,27 @@ export async function recordMatchResult(params: {
   }
 
   const nextUnlocked = Array.from(unlockedSet);
+  const nextLevel = Math.max(current.level ?? 1, Math.floor(nextWins / 3) + 1);
 
   const updatedProfile: UserProfile = {
     ...current,
+    level: nextLevel,
     wins: nextWins,
     losses: nextLosses,
     winStreak: nextStreak,
     rankingPoints: nextPoints,
+    points: nextPoints,
     coins: nextCoins,
     unlockedFighters: nextUnlocked,
   };
 
   const persisted = await persistProfileChanges(updatedProfile, {
+    level: nextLevel,
     wins: nextWins,
     losses: nextLosses,
     winStreak: nextStreak,
     rankingPoints: nextPoints,
+    points: nextPoints,
     coins: nextCoins,
     unlockedFighters: nextUnlocked,
   });
@@ -449,7 +512,8 @@ export async function recordMatchResult(params: {
 }
 
 /**
- * Calcula estado de disponibilidad de la racha diaria de 24 horas.
+ * Calcula estado de disponibilidad de la recompensa diaria con reinicio exacto a medianoche (12:00 AM / 00:00 hora local),
+ * comparando la fecha calendario actual (YYYY-MM-DD) contra `lastClaimDate`.
  */
 export function getDailyStreakStatus(
   profile: UserProfile | null,
@@ -461,11 +525,25 @@ export function getDailyStreakStatus(
   projectedStreak: number;
   projectedRewardCoins: number;
   streakExpired: boolean;
+  todayDate: string;
 } {
-  const lastClaim = profile?.lastClaimTimestamp ?? null;
-  const savedStreak = profile?.loginStreak ?? 0;
+  const savedStreak = profile?.streak ?? profile?.loginStreak ?? 0;
+  const lastClaimDate =
+    profile?.lastClaimDate ||
+    (profile?.lastClaimTimestamp
+      ? getLocalCalendarDate(profile.lastClaimTimestamp)
+      : "");
 
-  if (!lastClaim) {
+  const todayDate = getLocalCalendarDate(nowMs);
+  const yesterdayObj = new Date(nowMs);
+  yesterdayObj.setDate(yesterdayObj.getDate() - 1);
+  const yesterdayDate = getLocalCalendarDate(yesterdayObj.getTime());
+
+  const nextMidnight = new Date(nowMs);
+  nextMidnight.setHours(24, 0, 0, 0);
+  const msUntilMidnight = Math.max(0, nextMidnight.getTime() - nowMs);
+
+  if (!lastClaimDate) {
     return {
       canClaim: true,
       msUntilNextClaim: 0,
@@ -473,24 +551,27 @@ export function getDailyStreakStatus(
       projectedStreak: 1,
       projectedRewardCoins: Math.min(75, 25 + 1 * 5),
       streakExpired: false,
+      todayDate,
     };
   }
 
-  const elapsed = Math.max(0, nowMs - lastClaim);
-  if (elapsed < DAILY_STREAK_MIN_MS) {
+  if (lastClaimDate === todayDate) {
     const nextStreak = savedStreak + 1;
     return {
       canClaim: false,
-      msUntilNextClaim: DAILY_STREAK_MIN_MS - elapsed,
+      msUntilNextClaim: msUntilMidnight,
       currentDisplayStreak: savedStreak,
       projectedStreak: nextStreak,
       projectedRewardCoins: Math.min(75, 25 + nextStreak * 5),
       streakExpired: false,
+      todayDate,
     };
   }
 
-  const streakExpired = elapsed > DAILY_STREAK_MAX_MS;
-  const nextStreak = streakExpired ? 1 : Math.max(1, savedStreak + 1);
+  const isConsecutive = lastClaimDate === yesterdayDate;
+  const streakExpired = !isConsecutive;
+  const nextStreak = isConsecutive ? Math.max(1, savedStreak + 1) : 1;
+
   return {
     canClaim: true,
     msUntilNextClaim: 0,
@@ -498,11 +579,12 @@ export function getDailyStreakStatus(
     projectedStreak: nextStreak,
     projectedRewardCoins: Math.min(75, 25 + nextStreak * 5),
     streakExpired,
+    todayDate,
   };
 }
 
 /**
- * Reclama la recompensa diaria cada 24h (25 base + 5 por día, máximo 75 monedas/día).
+ * Reclama la recompensa diaria (reinicio exacto a las 12:00 AM / 00:00 hora local).
  */
 export async function claimDailyStreakReward(uid: string): Promise<{
   updatedProfile: UserProfile;
@@ -519,7 +601,9 @@ export async function claimDailyStreakReward(uid: string): Promise<{
   const now = Date.now();
   const status = getDailyStreakStatus(current, now);
   if (!status.canClaim) {
-    throw new Error("Aún debes esperar 24 horas para reclamar tu racha diaria.");
+    throw new Error(
+      "Ya reclamaste la recompensa de hoy. Vuelve a partir de las 12:00 AM."
+    );
   }
 
   const newStreak = status.projectedStreak;
@@ -530,12 +614,16 @@ export async function claimDailyStreakReward(uid: string): Promise<{
     ...current,
     coins: nextCoins,
     loginStreak: newStreak,
+    streak: newStreak,
+    lastClaimDate: status.todayDate,
     lastClaimTimestamp: now,
   };
 
   const persisted = await persistProfileChanges(updatedProfile, {
     coins: nextCoins,
     loginStreak: newStreak,
+    streak: newStreak,
+    lastClaimDate: status.todayDate,
     lastClaimTimestamp: now,
   });
 
@@ -591,12 +679,14 @@ export async function purchaseArtifact(
     ...current,
     coins: nextCoins,
     ownedArtifacts: nextOwned,
+    inventory: nextOwned,
     equippedArtifacts: nextEquipped,
   };
 
   return persistProfileChanges(updatedProfile, {
     coins: nextCoins,
     ownedArtifacts: nextOwned,
+    inventory: nextOwned,
     equippedArtifacts: nextEquipped,
   });
 }
@@ -707,6 +797,7 @@ export async function getGlobalRanking(maxResults = 50): Promise<UserProfile[]> 
     return [];
   }
 
+  await ensureFirebasePersistence();
   const usersRef = collection(db, USERS_COLLECTION);
   const q = query(
     usersRef,
@@ -720,4 +811,60 @@ export async function getGlobalRanking(maxResults = 50): Promise<UserProfile[]> 
       uid: d.id,
     })
   );
+}
+
+/**
+ * Guarda la aceptación de Términos, Privacidad y Cookies en localStorage y Firestore ({ merge: true }).
+ */
+export async function acceptLegalTerms(uid?: string): Promise<UserProfile | null> {
+  if (typeof window !== "undefined") {
+    try {
+      localStorage.setItem(LEGAL_ACCEPTED_KEY, "true");
+    } catch {
+      // Ignorar errores de almacenamiento
+    }
+  }
+
+  if (!uid) return null;
+
+  const current = getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) return null;
+
+  const updatedProfile: UserProfile = {
+    ...current,
+    legalAccepted: true,
+  };
+
+  return persistProfileChanges(updatedProfile, {
+    legalAccepted: true,
+  });
+}
+
+/**
+ * Consulta en Firestore `apps_config/duelo_extremo` la versión más reciente disponible.
+ * Si no hay conexión o el documento no existe, retorna null para jugar offline sin bloqueos.
+ */
+export async function getRemoteAppUpdateConfig(): Promise<AppUpdateConfig | null> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return null;
+  }
+
+  try {
+    await ensureFirebasePersistence();
+    const ref = doc(db, "apps_config", "duelo_extremo");
+    const snap = await getDoc(ref);
+    if (!snap.exists()) return null;
+
+    const data = snap.data() as Partial<AppUpdateConfig>;
+    if (!data.latestVersion || !data.apkUrl) return null;
+
+    return {
+      latestVersion: String(data.latestVersion).trim(),
+      apkUrl: String(data.apkUrl).trim(),
+      forceUpdate: Boolean(data.forceUpdate ?? false),
+      changelog: typeof data.changelog === "string" ? data.changelog : "",
+    };
+  } catch {
+    return null;
+  }
 }

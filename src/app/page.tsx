@@ -23,10 +23,7 @@ import { CHARACTERS } from "@/constants/characters";
 import { getCachedSession } from "@/lib/session";
 
 const APK_DOWNLOAD_URL =
-  "https://github.com/alexanderiraeta437-boop/Xela/releases/download/v1.0.0/Xela-Combates-1v1-v1.0.apk";
-
-const APK_DOWNLOAD_URL =
-  "https://github.com/alexanderiraeta437-boop/Xela/releases/download/v1.0.0/Xela-Combates-1v1-v1.0.apk";
+  "https://github.com/alexanderiraeta437-boop/Xela/releases/download/v2.0.0/DueloExtremo-v2.0.apk";
 
 export default function LandingPage() {
   const router = useRouter();
@@ -67,7 +64,7 @@ export default function LandingPage() {
               >
                 <Button variant="outline" size="sm">
                   <Download className="h-4 w-4 text-cyan-400" />
-                  APK Android
+                  APK Android (v2.0)
                 </Button>
               </a>
             )}
@@ -95,13 +92,13 @@ export default function LandingPage() {
               variant="accent"
               className="mb-5 px-4 py-1 text-xs uppercase tracking-[0.2em]"
             >
-              Combates 2D Side-View en Tiempo Real
+              Combates 2D Side-View en Tiempo Real — Made by Xela
             </Badge>
 
             <h1 className="font-display text-4xl font-bold tracking-tight text-white sm:text-6xl">
               Domina la arena 1 vs 1 en{" "}
               <span className="bg-gradient-to-r from-white via-cyan-300 to-purple-400 bg-clip-text text-transparent">
-                XELA
+                DUELO EXTREMO
               </span>
             </h1>
 

@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://xela-omega.vercel.app/sitemap.xml

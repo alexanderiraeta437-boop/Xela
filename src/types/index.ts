@@ -75,19 +75,35 @@ export interface UserProfile {
   email: string;
   displayName: string;
   avatarId: string;
+  level: number;
   wins: number;
   losses: number;
   winStreak: number;
   unlockedFighters: string[];
   rankingPoints: number;
+  points?: number;
   coins: number;
   loginStreak: number;
+  streak: number;
+  lastClaimDate: string;
   lastClaimTimestamp: number | null;
   ownedArtifacts: string[];
+  inventory: string[];
   equippedArtifacts: Record<string, string[]>;
   unlockedAvatars: string[];
+  legalAccepted: boolean;
   createdAt: Timestamp | number | null;
   lastLogin: Timestamp | number | null;
+}
+
+/**
+ * Configuración remota de actualización de APK en Firestore (`apps_config/duelo_extremo`).
+ */
+export interface AppUpdateConfig {
+  latestVersion: string;
+  apkUrl: string;
+  forceUpdate: boolean;
+  changelog: string;
 }
 
 /**

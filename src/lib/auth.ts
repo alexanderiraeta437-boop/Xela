@@ -10,6 +10,7 @@ import {
 } from "firebase/auth";
 import { auth } from "./firebase";
 import { ensureUserProfile } from "./firestore";
+import { ensureFirebasePersistence } from "./persistence";
 import { clearCachedSession } from "./session";
 import { useAuthStore } from "@/stores/useAuthStore";
 
@@ -24,6 +25,7 @@ export async function registerWithEmail(
   password: string,
   displayName: string
 ): Promise<User> {
+  await ensureFirebasePersistence();
   const credential = await createUserWithEmailAndPassword(auth, email, password);
   const cleanName = displayName.trim() || email.split("@")[0] || "Luchador";
 
@@ -42,6 +44,7 @@ export async function loginWithEmail(
   email: string,
   password: string
 ): Promise<User> {
+  await ensureFirebasePersistence();
   const credential = await signInWithEmailAndPassword(auth, email, password);
   const profile = await ensureUserProfile(credential.user);
   useAuthStore.getState().setUser(credential.user);
@@ -53,6 +56,7 @@ export async function loginWithEmail(
  * Inicia sesión con Google y sincroniza el perfil en Firestore.
  */
 export async function loginWithGoogle(): Promise<User> {
+  await ensureFirebasePersistence();
   const credential = await signInWithPopup(auth, googleProvider);
   const profile = await ensureUserProfile(credential.user);
   useAuthStore.getState().setUser(credential.user);
