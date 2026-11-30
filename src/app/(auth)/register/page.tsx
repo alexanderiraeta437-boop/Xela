@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Loader2, Mail, Lock, User, Check } from "lucide-react";
@@ -9,7 +9,12 @@ import { LegalModal, type LegalTab } from "@/components/legal/LegalModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { registerWithEmail, loginWithGoogle } from "@/lib/auth";
+import {
+  completeGoogleRedirectLogin,
+  getGoogleAuthErrorMessage,
+  loginWithGoogle,
+  registerWithEmail,
+} from "@/lib/auth";
 import { acceptLegalTerms } from "@/lib/firestore";
 import { cn, getFirebaseAuthErrorMessage } from "@/lib/utils";
 
@@ -29,6 +34,32 @@ export default function RegisterPage() {
     setLegalTab(tab);
     setLegalModalOpen(true);
   };
+
+  useEffect(() => {
+    let cancelled = false;
+    setSubmitting(true);
+    void completeGoogleRedirectLogin()
+      .then(async (user) => {
+        if (!cancelled && user) {
+          await acceptLegalTerms(user.uid);
+          router.replace("/dashboard");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(getGoogleAuthErrorMessage(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSubmitting(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [router]);
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -86,10 +117,12 @@ export default function RegisterPage() {
     try {
       await acceptLegalTerms();
       const user = await loginWithGoogle();
-      await acceptLegalTerms(user.uid);
-      router.push("/dashboard");
+      if (user) {
+        await acceptLegalTerms(user.uid);
+        router.push("/dashboard");
+      }
     } catch (err) {
-      setError(getFirebaseAuthErrorMessage(err));
+      setError(getGoogleAuthErrorMessage(err));
     } finally {
       setSubmitting(false);
     }

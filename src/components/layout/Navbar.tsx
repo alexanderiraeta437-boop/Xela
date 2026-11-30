@@ -51,6 +51,10 @@ export function Navbar() {
   const avatar = getAvatarById(profile?.avatarId);
   const coins = profile?.coins ?? 0;
 
+  if (pathname === "/dashboard") {
+    return null;
+  }
+
   const handleSignOut = async () => {
     setMobileOpen(false);
     await signOutUser();

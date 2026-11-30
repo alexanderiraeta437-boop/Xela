@@ -1,22 +1,32 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
+  Home,
   Swords,
-  PlusSquare,
-  LogIn,
-  Trophy,
-  Cpu,
   Users,
+  ShoppingBag,
+  Trophy,
+  User as UserIcon,
+  LogOut,
+  Pencil,
+  Check,
+  X,
+  Zap,
   Flame,
   Coins,
+  Plus,
   Gift,
   Clock,
-  ShoppingBag,
+  ChevronRight,
+  PlusSquare,
+  LogIn,
+  Volume2,
+  VolumeX,
+  Lock,
   Sparkles,
-  CheckCircle2,
 } from "lucide-react";
 import type { AIDifficulty } from "@/types";
 import {
@@ -24,26 +34,27 @@ import {
   getCharacterById,
   isCharacterUnlocked,
 } from "@/constants/characters";
-import { getArtifactById } from "@/constants/artifacts";
 import { getAvatarById } from "@/constants/avatars";
-import { claimDailyStreakReward, getDailyStreakStatus } from "@/lib/firestore";
+import {
+  claimDailyStreakReward,
+  getDailyStreakStatus,
+  updateUserProfileData,
+} from "@/lib/firestore";
+import { signOutUser } from "@/lib/auth";
 import { soundManager } from "@/game/SoundManager";
 import { useAuth } from "@/hooks/useAuth";
 import { useGameStore } from "@/stores/useGameStore";
-import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { cn, getWinRate } from "@/lib/utils";
+import { Logo } from "@/components/Logo";
+import { cn } from "@/lib/utils";
 
 const DIFFICULTIES: {
   id: AIDifficulty;
   label: string;
-  desc: string;
   reward: number;
 }[] = [
-  { id: "easy", label: "Fácil", desc: "Ideal para calentar y practicar combos", reward: 20 },
-  { id: "medium", label: "Medio", desc: "Equilibrado, bloquea y contraataca", reward: 35 },
-  { id: "hard", label: "Difícil", desc: "Reflejos rápidos y presión constante", reward: 50 },
+  { id: "easy", label: "Fácil", reward: 20 },
+  { id: "medium", label: "Medio", reward: 35 },
+  { id: "hard", label: "Difícil", reward: 50 },
 ];
 
 function formatCountdown(ms: number): string {
@@ -65,23 +76,68 @@ export default function DashboardPage() {
   const [nowMs, setNowMs] = useState(() => Date.now());
   const [claimingStreak, setClaimingStreak] = useState(false);
   const [claimBannerMsg, setClaimBannerMsg] = useState<string | null>(null);
+  const [audioMuted, setAudioMuted] = useState(() => soundManager.getState().muted);
+
+  // Edición rápida de apodo
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState("");
+  const [savingName, setSavingName] = useState(false);
 
   useEffect(() => {
     const id = setInterval(() => setNowMs(Date.now()), 1000);
     return () => clearInterval(id);
   }, []);
 
+  useEffect(() => {
+    return soundManager.subscribe((state) => {
+      setAudioMuted(state.muted);
+    });
+  }, []);
+
   const wins = profile?.wins ?? 0;
-  const losses = profile?.losses ?? 0;
-  const winRate = getWinRate(wins, losses);
-  const avatar = getAvatarById(profile?.avatarId);
-  const selectedChar = getCharacterById(selectedFighterId);
+  const coins = profile?.coins ?? 0;
+  const rankingPoints = profile?.rankingPoints ?? 1000;
+  const winStreak = profile?.winStreak ?? 0;
   const unlockedFighters = profile?.unlockedFighters ?? [];
-  const equippedForSelected =
-    profile?.equippedArtifacts?.[selectedFighterId] ?? [];
+  const displayName = profile?.displayName || "Luchador";
+  const avatar = getAvatarById(profile?.avatarId);
+
+  const selectedChar = getCharacterById(selectedFighterId);
+  const resolvedOpponentId = useMemo(() => {
+    if (aiOpponentId !== selectedFighterId) return aiOpponentId;
+    return selectedFighterId === "kai" ? "nova" : "kai";
+  }, [aiOpponentId, selectedFighterId]);
+  const opponentChar = getCharacterById(resolvedOpponentId);
 
   const streakStatus = getDailyStreakStatus(profile, nowMs);
-  const displayName = profile?.displayName || "Luchador";
+
+  const handleStartEditingName = () => {
+    setDraftName(displayName);
+    setEditingName(true);
+  };
+
+  const handleSaveName = async () => {
+    const clean = draftName.trim();
+    if (!user || clean.length < 2 || savingName) {
+      setEditingName(false);
+      return;
+    }
+    setSavingName(true);
+    try {
+      const updated = await updateUserProfileData(user.uid, {
+        displayName: clean.slice(0, 24),
+        avatarId: profile?.avatarId ?? avatar.id,
+      });
+      if (updated) {
+        setProfile(updated);
+      }
+    } catch (err) {
+      console.error("Error actualizando apodo:", err);
+    } finally {
+      setSavingName(false);
+      setEditingName(false);
+    }
+  };
 
   const handleClaimDaily = async () => {
     if (!user || !streakStatus.canClaim || claimingStreak) return;
@@ -90,9 +146,7 @@ export default function DashboardPage() {
     try {
       const res = await claimDailyStreakReward(user.uid);
       setProfile(res.updatedProfile);
-      setClaimBannerMsg(
-        `¡Canjeado! +${res.rewardCoins} Xela Coins (Día ${res.newStreak} de racha)`
-      );
+      setClaimBannerMsg(`+${res.rewardCoins} Coins (Día ${res.newStreak})`);
     } catch (err) {
       console.error("Error reclamando racha diaria:", err);
     } finally {
@@ -101,14 +155,6 @@ export default function DashboardPage() {
   };
 
   const handleStartAIFight = () => {
-    const opp = getCharacterById(
-      aiOpponentId === selectedFighterId
-        ? selectedFighterId === "kai"
-          ? "nova"
-          : "kai"
-        : aiOpponentId
-    );
-
     soundManager.stopLobbyBgm();
     soundManager.unlock();
     soundManager.playBell();
@@ -117,415 +163,625 @@ export default function DashboardPage() {
       mode: "ai",
       difficulty,
       playerFighterId: selectedFighterId,
-      opponentFighterId: opp.id,
-      opponentName: `IA ${opp.name} (${DIFFICULTIES.find((d) => d.id === difficulty)?.label})`,
+      opponentFighterId: opponentChar.id,
+      opponentName: `IA ${opponentChar.name} (${DIFFICULTIES.find((d) => d.id === difficulty)?.label})`,
     });
 
     router.push(
-      `/fight?mode=ai&difficulty=${difficulty}&p1=${selectedFighterId}&p2=${opp.id}`
+      `/fight?mode=ai&difficulty=${difficulty}&p1=${selectedFighterId}&p2=${opponentChar.id}`
     );
   };
 
+  const handleCycleOpponent = () => {
+    const candidates = CHARACTERS.filter((c) => c.id !== selectedFighterId);
+    const idx = candidates.findIndex((c) => c.id === opponentChar.id);
+    const next = candidates[(idx + 1) % candidates.length] ?? candidates[0];
+    if (next) setAiOpponentId(next.id);
+  };
+
+  const handleSignOut = async () => {
+    await signOutUser();
+    router.replace("/login");
+  };
+
+  const sidebarItems = [
+    {
+      label: "Inicio",
+      icon: Home,
+      active: true,
+      onClick: () => router.push("/dashboard"),
+    },
+    {
+      label: "Arena",
+      icon: Swords,
+      active: false,
+      onClick: handleStartAIFight,
+    },
+    {
+      label: "Luchadores",
+      icon: Users,
+      active: false,
+      onClick: () => router.push("/fighters"),
+    },
+    {
+      label: "Tienda",
+      icon: ShoppingBag,
+      active: false,
+      onClick: () => router.push("/shop"),
+    },
+    {
+      label: "Ranking",
+      icon: Trophy,
+      active: false,
+      onClick: () => router.push("/ranking"),
+    },
+    {
+      label: "Perfil",
+      icon: UserIcon,
+      active: false,
+      onClick: () => router.push("/profile"),
+    },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* Banner Profesional de Racha Diaria (24h) */}
-      <Card className="relative overflow-hidden border-amber-400/25 bg-gradient-to-r from-[#0F0C08] via-[#131018] to-[#0B0C14]">
-        <div className="pointer-events-none absolute -right-12 -top-12 h-40 w-40 rounded-full bg-amber-500/15 blur-3xl" />
-        <CardContent className="relative flex flex-col justify-between gap-4 p-5 sm:flex-row sm:items-center">
-          <div className="space-y-1.5">
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge className="border-amber-400/35 bg-amber-400/15 text-amber-300">
-                <Gift className="mr-1 h-3.5 w-3.5" />
-                Recompensa Diaria 24h
-              </Badge>
-              <span className="inline-flex items-center gap-1 rounded-full border border-white/10 bg-black/40 px-2.5 py-0.5 font-mono text-xs font-bold text-amber-300">
-                <Coins className="h-3.5 w-3.5 text-amber-400" />
-                {(profile?.coins ?? 0).toLocaleString("es-MX")} Xela Coins
-              </span>
+    <div className="fixed inset-0 z-20 flex h-[100dvh] w-screen overflow-hidden bg-[#050507] text-white">
+      {/* Fondo ambiental cyber-arcade */}
+      <div className="pointer-events-none absolute inset-0 overflow-hidden">
+        <div className="absolute -left-24 -top-24 h-72 w-72 rounded-full bg-cyan-500/10 blur-3xl" />
+        <div className="absolute -bottom-24 right-10 h-72 w-72 rounded-full bg-purple-500/10 blur-3xl" />
+      </div>
+
+      {/* 2. BARRA LATERAL IZQUIERDA (Sidebar Vertical Compacta) */}
+      <aside className="relative z-10 flex w-16 shrink-0 flex-col justify-between border-r border-white/10 bg-[#08080e]/95 px-1.5 py-2.5 backdrop-blur-xl sm:w-40 sm:px-2.5 sm:py-3">
+        <div className="flex flex-col gap-2">
+          <div className="flex items-center justify-center px-1 py-1 sm:justify-start">
+            <Logo size="sm" />
+          </div>
+
+          <nav className="mt-1 flex flex-col gap-1">
+            {sidebarItems.map((item) => {
+              const Icon = item.icon;
+              return (
+                <button
+                  key={item.label}
+                  type="button"
+                  onClick={item.onClick}
+                  title={item.label}
+                  className={cn(
+                    "flex items-center justify-center gap-2.5 rounded-xl border px-2 py-2 text-xs font-semibold transition-all sm:justify-start sm:px-3",
+                    item.active
+                      ? "border-cyan-400/50 bg-cyan-400/15 text-cyan-300 shadow-[0_0_16px_rgba(34,211,238,0.22)]"
+                      : "border-transparent text-zinc-400 hover:border-white/10 hover:bg-white/5 hover:text-white"
+                  )}
+                >
+                  <Icon className="h-4 w-4 shrink-0" />
+                  <span className="hidden truncate sm:inline">{item.label}</span>
+                </button>
+              );
+            })}
+          </nav>
+        </div>
+
+        <button
+          type="button"
+          onClick={handleSignOut}
+          title="Salir"
+          className="flex items-center justify-center gap-2.5 rounded-xl border border-red-500/20 bg-red-500/10 px-2 py-2 text-xs font-semibold text-red-300 transition-colors hover:bg-red-500/20 sm:justify-start sm:px-3"
+        >
+          <LogOut className="h-4 w-4 shrink-0" />
+          <span className="hidden sm:inline">Salir</span>
+        </button>
+      </aside>
+
+      {/* CONTENIDO PRINCIPAL DERECHO */}
+      <div className="relative z-10 flex min-w-0 flex-1 flex-col overflow-hidden">
+        {/* 1. BARRA SUPERIOR COMPACTA (Top Bar) */}
+        <header className="flex h-13 shrink-0 items-center justify-between gap-2 border-b border-white/10 bg-[#08080e]/90 px-3 py-1.5 backdrop-blur-xl sm:h-14 sm:px-4">
+          {/* Izquierda: Avatar luchador activo + Hola + Lápiz + Luchador activo */}
+          <div className="flex min-w-0 items-center gap-2.5">
+            <div
+              className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border bg-black/70 p-1 sm:h-10 sm:w-10"
+              style={{
+                borderColor: `${selectedChar.themeColor}88`,
+                boxShadow: `0 0 12px ${selectedChar.themeColor}33`,
+              }}
+            >
+              <img
+                src={`/characters/${selectedChar.id}.svg`}
+                alt={selectedChar.name}
+                className="h-full w-full object-contain"
+              />
             </div>
 
-            <h2 className="font-display text-lg font-bold text-white sm:text-xl">
-              ¡Bienvenido, {displayName}! Llevas {streakStatus.currentDisplayStreak} días de racha 🔥
-            </h2>
-            <p className="text-xs text-zinc-400">
-              {streakStatus.canClaim
-                ? streakStatus.streakExpired
-                  ? `Tu racha anterior expiró (>48h). Reclama hoy para iniciar en Día 1 (+${streakStatus.projectedRewardCoins} monedas).`
-                  : `Disponible ahora: reclama +${streakStatus.projectedRewardCoins} monedas (25 base + 5 por día, máx. 75/día).`
-                : `Próximo canje disponible en ${formatCountdown(streakStatus.msUntilNextClaim)} (entre 24h y 48h suma +1 día).`}
-            </p>
-            {claimBannerMsg && (
-              <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-400">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                {claimBannerMsg}
-              </p>
-            )}
-          </div>
-
-          <div className="shrink-0">
-            <Button
-              type="button"
-              size="lg"
-              disabled={!streakStatus.canClaim || claimingStreak}
-              onClick={handleClaimDaily}
-              className={cn(
-                "w-full sm:w-auto",
-                streakStatus.canClaim
-                  ? "bg-amber-400 text-black hover:bg-amber-300 shadow-[0_0_24px_rgba(251,191,36,0.25)]"
-                  : "border border-white/10 bg-zinc-900 text-zinc-400"
-              )}
-            >
-              {streakStatus.canClaim ? (
-                <>
-                  <Gift className="h-4 w-4" />
-                  {claimingStreak
-                    ? "Canjeando..."
-                    : `Canjear +${streakStatus.projectedRewardCoins} Coins`}
-                </>
+            <div className="min-w-0 leading-tight">
+              {editingName ? (
+                <div className="flex items-center gap-1">
+                  <input
+                    type="text"
+                    value={draftName}
+                    onChange={(e) => setDraftName(e.target.value)}
+                    maxLength={24}
+                    autoFocus
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") void handleSaveName();
+                      if (e.key === "Escape") setEditingName(false);
+                    }}
+                    className="w-28 rounded-md border border-cyan-400/50 bg-zinc-900 px-2 py-0.5 text-xs font-semibold text-white outline-none sm:w-36"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => void handleSaveName()}
+                    disabled={savingName}
+                    className="rounded bg-cyan-400/20 p-1 text-cyan-300 hover:bg-cyan-400/30"
+                    title="Guardar"
+                  >
+                    <Check className="h-3.5 w-3.5" />
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setEditingName(false)}
+                    className="rounded bg-white/10 p-1 text-zinc-400 hover:text-white"
+                    title="Cancelar"
+                  >
+                    <X className="h-3.5 w-3.5" />
+                  </button>
+                </div>
               ) : (
-                <>
-                  <Clock className="h-4 w-4" />
-                  {formatCountdown(streakStatus.msUntilNextClaim)}
-                </>
+                <div className="flex items-center gap-1.5">
+                  <span className="truncate font-display text-xs font-bold text-white sm:text-sm">
+                    Hola, {displayName}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleStartEditingName}
+                    className="rounded p-0.5 text-zinc-400 transition-colors hover:bg-white/10 hover:text-cyan-300"
+                    title="Editar apodo"
+                    aria-label="Editar apodo"
+                  >
+                    <Pencil className="h-3 w-3" />
+                  </button>
+                </div>
               )}
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
 
-      {/* Cabecera de bienvenida + stats */}
-      <div className="grid gap-4 lg:grid-cols-[1.4fr_1fr]">
-        <Card className="relative overflow-hidden border-white/10">
-          <div
-            className="pointer-events-none absolute -right-20 -top-20 h-56 w-56 rounded-full opacity-20 blur-3xl"
-            style={{ backgroundColor: selectedChar.themeColor }}
-          />
-          <CardContent className="flex flex-col justify-between gap-6 p-6 sm:flex-row sm:items-center">
-            <div className="flex items-center gap-4">
+              <p className="truncate text-[10px] text-zinc-400 sm:text-[11px]">
+                Luchador activo:{" "}
+                <span
+                  className="font-semibold"
+                  style={{ color: selectedChar.themeColor }}
+                >
+                  {selectedChar.name}
+                </span>
+              </p>
+            </div>
+          </div>
+
+          {/* Centro: Estadísticas con iconos neón */}
+          <div className="hidden items-center gap-2 rounded-xl border border-white/10 bg-black/50 px-3 py-1 md:flex">
+            <div className="flex items-center gap-1.5 px-1.5">
+              <Zap className="h-3.5 w-3.5 text-cyan-400" />
+              <div className="leading-none">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                  Puntos
+                </p>
+                <p className="font-mono text-xs font-bold text-cyan-300">
+                  {rankingPoints}
+                </p>
+              </div>
+            </div>
+
+            <div className="h-5 w-px bg-white/10" />
+
+            <div className="flex items-center gap-1.5 px-1.5">
+              <Trophy className="h-3.5 w-3.5 text-emerald-400" />
+              <div className="leading-none">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                  Victorias
+                </p>
+                <p className="font-mono text-xs font-bold text-emerald-300">
+                  {wins}
+                </p>
+              </div>
+            </div>
+
+            <div className="h-5 w-px bg-white/10" />
+
+            <div className="flex items-center gap-1.5 px-1.5">
+              <Flame className="h-3.5 w-3.5 text-amber-400" />
+              <div className="leading-none">
+                <p className="text-[9px] font-bold uppercase tracking-wider text-zinc-500">
+                  Racha
+                </p>
+                <p className="font-mono text-xs font-bold text-amber-300">
+                  {winStreak}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {/* Derecha: Monedas Xela + Botón + + Audio + Perfil/Salir */}
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+            <div className="flex items-center gap-1.5 rounded-xl border border-amber-400/35 bg-amber-400/10 py-1 pl-2.5 pr-1">
+              <Coins className="h-3.5 w-3.5 text-amber-400" />
+              <span className="font-mono text-xs font-bold text-amber-300">
+                {coins.toLocaleString("es-MX")}
+              </span>
+              <Link
+                href="/shop"
+                className="ml-0.5 flex h-5 w-5 items-center justify-center rounded-lg bg-amber-400 text-black transition-colors hover:bg-amber-300"
+                title="Ir a la tienda"
+              >
+                <Plus className="h-3.5 w-3.5 stroke-[2.5]" />
+              </Link>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                soundManager.unlock();
+                soundManager.toggleMute();
+              }}
+              className={cn(
+                "flex h-8 w-8 items-center justify-center rounded-xl border border-white/10 bg-zinc-900/80 transition-colors",
+                audioMuted ? "text-rose-400" : "text-zinc-300 hover:text-white"
+              )}
+              title={audioMuted ? "Activar música" : "Silenciar música"}
+            >
+              {audioMuted ? (
+                <VolumeX className="h-4 w-4" />
+              ) : (
+                <Volume2 className="h-4 w-4" />
+              )}
+            </button>
+
+            <Link
+              href="/profile"
+              className="flex items-center gap-1.5 rounded-xl border border-white/10 bg-zinc-900/80 p-1 pr-2 transition-colors hover:border-cyan-400/40"
+              title="Mi Perfil"
+            >
               <img
                 src={avatar.src}
                 alt={avatar.name}
-                className="h-16 w-16 rounded-2xl border border-white/15 bg-black object-cover"
+                className="h-6 w-6 rounded-lg object-cover"
               />
-              <div>
-                <Badge variant="accent" className="mb-1.5">
-                  Arena Principal • Mejor de 3 Rounds
-                </Badge>
-                <h1 className="font-display text-2xl font-bold text-white sm:text-3xl">
-                  Hola, {displayName}
-                </h1>
-                <p className="text-sm text-zinc-400">
-                  Luchador activo:{" "}
+              <span className="hidden text-[11px] font-semibold text-zinc-200 lg:inline">
+                Perfil
+              </span>
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleSignOut}
+              className="flex h-8 w-8 items-center justify-center rounded-xl border border-red-500/20 bg-red-500/10 text-red-300 transition-colors hover:bg-red-500/20"
+              title="Cerrar sesión"
+              aria-label="Cerrar sesión"
+            >
+              <LogOut className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </header>
+
+        {/* CUERPO PRINCIPAL: AREA CENTRAL + FILA INFERIOR */}
+        <div className="flex min-h-0 flex-1 flex-col gap-2 p-2.5 sm:gap-3 sm:p-3.5">
+          {/* 3. AREA CENTRAL Y DERECHA (Grid 2 Columnas en Horizontal: ~60% / ~40%) */}
+          <div className="grid min-h-0 flex-1 grid-cols-12 gap-2.5 sm:gap-3">
+            {/* TARJETA PRINCIPAL (~60% ancho = 7 cols) */}
+            <section className="relative col-span-7 flex min-h-0 flex-col justify-between overflow-hidden rounded-2xl border border-cyan-400/30 bg-gradient-to-br from-[#0c111d] via-[#090b12] to-[#110b1c] p-3 shadow-[0_0_30px_rgba(34,211,238,0.08)] sm:p-4">
+              <div
+                className="pointer-events-none absolute -left-12 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full opacity-20 blur-3xl"
+                style={{ backgroundColor: selectedChar.themeColor }}
+              />
+              <div
+                className="pointer-events-none absolute -right-12 top-1/2 h-40 w-40 -translate-y-1/2 rounded-full opacity-20 blur-3xl"
+                style={{ backgroundColor: opponentChar.themeColor }}
+              />
+
+              {/* Cabecera Combate Rápido */}
+              <div className="relative flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <h2 className="font-display text-sm font-extrabold uppercase tracking-wide text-white sm:text-lg">
+                    Combate rápido
+                  </h2>
+                  <span className="rounded-full border border-cyan-400/40 bg-cyan-400/15 px-2 py-0.5 text-[10px] font-bold uppercase tracking-wider text-cyan-300">
+                    Modo recomendado
+                  </span>
+                </div>
+
+                {/* Dificultad compacta */}
+                <div className="flex items-center gap-1 rounded-lg border border-white/10 bg-black/50 p-0.5">
+                  {DIFFICULTIES.map((diff) => {
+                    const active = difficulty === diff.id;
+                    return (
+                      <button
+                        key={diff.id}
+                        type="button"
+                        onClick={() => setDifficulty(diff.id)}
+                        className={cn(
+                          "rounded-md px-2 py-0.5 text-[10px] font-bold transition-all sm:text-[11px]",
+                          active
+                            ? "bg-cyan-400 text-black shadow-[0_0_10px_rgba(34,211,238,0.4)]"
+                            : "text-zinc-400 hover:text-white"
+                        )}
+                      >
+                        {diff.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Escaparate VS: Luchador seleccionado VS Rival */}
+              <div className="relative my-1 flex min-h-0 flex-1 items-center justify-around gap-2">
+                {/* Tu luchador */}
+                <div className="flex flex-col items-center">
+                  <div
+                    className="flex h-16 w-16 items-center justify-center rounded-2xl border bg-black/50 p-1.5 sm:h-24 sm:w-24"
+                    style={{
+                      borderColor: `${selectedChar.themeColor}88`,
+                      boxShadow: `0 0 22px ${selectedChar.themeColor}30`,
+                    }}
+                  >
+                    <img
+                      src={`/characters/${selectedChar.id}.svg`}
+                      alt={selectedChar.name}
+                      className="h-full w-full object-contain"
+                    />
+                  </div>
                   <span
-                    className="font-semibold"
+                    className="mt-1 text-xs font-extrabold uppercase tracking-wide sm:text-sm"
                     style={{ color: selectedChar.themeColor }}
                   >
                     {selectedChar.name}
                   </span>
-                </p>
-                {equippedForSelected.length > 0 && (
-                  <div className="mt-1.5 flex flex-wrap gap-1.5">
-                    {equippedForSelected.map((artId) => {
-                      const art = getArtifactById(artId);
-                      if (!art) return null;
-                      return (
-                        <span
-                          key={art.id}
-                          className="inline-flex items-center gap-1 rounded-md border border-cyan-400/25 bg-cyan-400/10 px-2 py-0.5 text-[10px] font-semibold text-cyan-300"
-                        >
-                          <Sparkles className="h-2.5 w-2.5" />
-                          {art.name}
-                        </span>
-                      );
-                    })}
+                </div>
+
+                {/* VS luminoso central */}
+                <div className="flex flex-col items-center">
+                  <span className="font-display text-2xl font-black italic tracking-tighter text-cyan-300 drop-shadow-[0_0_14px_rgba(34,211,238,0.8)] sm:text-4xl">
+                    VS
+                  </span>
+                  <span className="mt-0.5 text-[9px] font-semibold uppercase tracking-widest text-zinc-400">
+                    +{DIFFICULTIES.find((d) => d.id === difficulty)?.reward ?? 35} Coins
+                  </span>
+                </div>
+
+                {/* Rival IA (clic para rotar rival) */}
+                <button
+                  type="button"
+                  onClick={handleCycleOpponent}
+                  title="Cambiar rival"
+                  className="group flex flex-col items-center"
+                >
+                  <div
+                    className="flex h-16 w-16 items-center justify-center rounded-2xl border bg-black/50 p-1.5 transition-transform group-hover:scale-105 sm:h-24 sm:w-24"
+                    style={{
+                      borderColor: `${opponentChar.themeColor}88`,
+                      boxShadow: `0 0 22px ${opponentChar.themeColor}30`,
+                    }}
+                  >
+                    <img
+                      src={`/characters/${opponentChar.id}.svg`}
+                      alt={opponentChar.name}
+                      className="h-full w-full -scale-x-100 object-contain"
+                    />
                   </div>
-                )}
+                  <span
+                    className="mt-1 text-xs font-extrabold uppercase tracking-wide sm:text-sm"
+                    style={{ color: opponentChar.themeColor }}
+                  >
+                    {opponentChar.name} ↻
+                  </span>
+                </button>
               </div>
-            </div>
 
-            <div className="grid grid-cols-4 gap-3 rounded-xl border border-white/10 bg-zinc-950/80 p-3.5 text-center">
-              <div>
-                <p className="text-[10px] uppercase tracking-wider text-zinc-500">
-                  Puntos
-                </p>
-                <p className="font-mono text-base font-bold text-cyan-400">
-                  {profile?.rankingPoints ?? 1000}
-                </p>
-              </div>
-              <div>
-                <p className="text-[10px] uppercase tracking-wider text-zinc-500">
-                  Victorias
-                </p>
-                <p className="font-mono text-base font-bold text-emerald-400">
-                  {wins}
-                </p>
-              </div>
-              <div>
-                <p className="text-[10px] uppercase tracking-wider text-zinc-500">
-                  Racha
-                </p>
-                <p className="font-mono text-base font-bold text-amber-400">
-                  {profile?.winStreak ?? 0}
-                </p>
-              </div>
-              <div>
-                <p className="text-[10px] uppercase tracking-wider text-zinc-500">
-                  WR
-                </p>
-                <p className="font-mono text-base font-bold text-white">
-                  {winRate}%
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+              {/* Selector rápido de luchador + Botón JUGAR 1 VS 1 */}
+              <div className="relative flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                <div className="flex items-center gap-1 overflow-x-auto pb-0.5">
+                  {CHARACTERS.map((char) => {
+                    const unlocked = isCharacterUnlocked(
+                      char,
+                      wins,
+                      unlockedFighters
+                    );
+                    const active = selectedFighterId === char.id;
+                    return (
+                      <button
+                        key={char.id}
+                        type="button"
+                        disabled={!unlocked}
+                        onClick={() => setSelectedFighterId(char.id)}
+                        title={
+                          unlocked
+                            ? char.name
+                            : `${char.name} (Bloqueado)`
+                        }
+                        className={cn(
+                          "relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border p-1 transition-all",
+                          active
+                            ? "border-cyan-400 bg-cyan-400/20 shadow-[0_0_10px_rgba(34,211,238,0.35)]"
+                            : "border-white/10 bg-black/50 hover:border-white/30",
+                          !unlocked && "cursor-not-allowed opacity-35"
+                        )}
+                      >
+                        <img
+                          src={`/characters/${char.id}.svg`}
+                          alt={char.name}
+                          className="h-full w-full object-contain"
+                        />
+                        {!unlocked && (
+                          <Lock className="absolute bottom-0.5 right-0.5 h-2.5 w-2.5 text-zinc-300" />
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
 
-        {/* Acciones rápidas Multijugador */}
-        <Card className="border-white/10">
-          <CardHeader className="pb-3">
-            <CardTitle className="flex items-center gap-2 text-lg">
-              <Users className="h-5 w-5 text-cyan-400" />
-              Combate vs Amigos (+50 Coins)
-            </CardTitle>
-            <CardDescription>
-              Duelos 1 vs 1 al mejor de 3 rounds con código de sala de 6 caracteres.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="grid grid-cols-2 gap-3">
-            <Link href="/create-room">
-              <Button variant="accent" className="w-full" size="lg">
-                <PlusSquare className="h-4 w-4" />
-                Crear Sala
-              </Button>
-            </Link>
-            <Link href="/join-room">
-              <Button variant="outline" className="w-full" size="lg">
-                <LogIn className="h-4 w-4" />
-                Unirse
-              </Button>
-            </Link>
-          </CardContent>
-        </Card>
-      </div>
+                <button
+                  type="button"
+                  onClick={handleStartAIFight}
+                  className="flex shrink-0 items-center justify-center gap-1.5 rounded-xl bg-gradient-to-r from-cyan-400 to-sky-400 px-5 py-2.5 font-display text-xs font-black uppercase tracking-wider text-black shadow-[0_0_24px_rgba(34,211,238,0.45)] transition-transform hover:scale-[1.02] hover:from-cyan-300 hover:to-sky-300 active:scale-[0.98] sm:text-sm"
+                >
+                  JUGAR 1 VS 1
+                  <ChevronRight className="h-4 w-4 stroke-[3]" />
+                </button>
+              </div>
+            </section>
 
-      {/* Configurador rápido de combate vs IA */}
-      <Card>
-        <CardHeader>
-          <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-center">
-            <div>
-              <CardTitle className="flex items-center gap-2 text-xl">
-                <Cpu className="h-5 w-5 text-cyan-400" />
-                Combate Rápido vs IA (2 de 3 Rounds)
-              </CardTitle>
-              <CardDescription>
-                Elige tu luchador, el rival y la dificultad para entrar directo a la arena.
-              </CardDescription>
-            </div>
-            <Link href="/fighters">
-              <Button variant="ghost" size="sm">
-                Ver ficha completa de luchadores
-              </Button>
-            </Link>
-          </div>
-        </CardHeader>
+            {/* COLUMNA DERECHA (~40% ancho = 5 cols, 2 tarjetas apiladas) */}
+            <div className="col-span-5 flex min-h-0 flex-col gap-2.5 sm:gap-3">
+              {/* Arriba: Recompensa Diaria */}
+              <section className="relative flex min-h-0 flex-1 flex-col justify-between overflow-hidden rounded-2xl border border-amber-400/35 bg-gradient-to-br from-[#191307] via-[#120e09] to-[#0b0b12] p-3 sm:p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-amber-400/40 bg-amber-400/15 text-amber-300">
+                      <Gift className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-display text-xs font-extrabold uppercase tracking-wide text-white sm:text-sm">
+                        Recompensa diaria
+                      </h3>
+                      <p className="text-[10px] text-amber-200/80 sm:text-xs">
+                        Racha: {streakStatus.currentDisplayStreak} días 🔥
+                      </p>
+                    </div>
+                  </div>
 
-        <CardContent className="space-y-6">
-          {/* Selector de tu luchador */}
-          <div className="space-y-2.5">
-            <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-              1. Tu Luchador
-            </p>
-            <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4 lg:grid-cols-8">
-              {CHARACTERS.map((char) => {
-                const unlocked = isCharacterUnlocked(char, wins, unlockedFighters);
-                const active = selectedFighterId === char.id;
-                const artCount = (profile?.equippedArtifacts?.[char.id] ?? []).length;
-                return (
+                  <span className="rounded-lg border border-amber-400/30 bg-black/40 px-2 py-0.5 font-mono text-[10px] font-bold text-amber-300">
+                    +{streakStatus.projectedRewardCoins} 🪙
+                  </span>
+                </div>
+
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <div className="min-w-0 text-[10px] text-zinc-400 sm:text-xs">
+                    {claimBannerMsg ? (
+                      <span className="font-semibold text-emerald-400">
+                        {claimBannerMsg}
+                      </span>
+                    ) : streakStatus.canClaim ? (
+                      <span className="text-amber-200">
+                        ¡Lista para reclamar hoy!
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-mono text-zinc-300">
+                        <Clock className="h-3 w-3 text-amber-400" />
+                        {formatCountdown(streakStatus.msUntilNextClaim)}
+                      </span>
+                    )}
+                  </div>
+
                   <button
-                    key={char.id}
                     type="button"
-                    disabled={!unlocked}
-                    onClick={() => setSelectedFighterId(char.id)}
+                    disabled={!streakStatus.canClaim || claimingStreak}
+                    onClick={handleClaimDaily}
                     className={cn(
-                      "relative flex flex-col items-center gap-1.5 rounded-xl border p-2.5 transition-all",
-                      active
-                        ? "border-white bg-white/10 ring-1 ring-white/40"
-                        : "border-white/10 bg-zinc-950/70 hover:border-white/25",
-                      !unlocked && "cursor-not-allowed opacity-40"
+                      "shrink-0 rounded-xl px-3.5 py-2 font-display text-xs font-black uppercase tracking-wider transition-all",
+                      streakStatus.canClaim
+                        ? "bg-gradient-to-r from-amber-400 to-yellow-300 text-black shadow-[0_0_18px_rgba(251,191,36,0.4)] hover:brightness-105"
+                        : "cursor-not-allowed border border-white/10 bg-zinc-900 text-zinc-500"
                     )}
                   >
-                    {artCount > 0 && (
-                      <span className="absolute right-1.5 top-1.5 rounded bg-cyan-400/20 px-1 text-[9px] font-bold text-cyan-300">
-                        +{artCount}
-                      </span>
-                    )}
-                    <img
-                      src={`/characters/${char.id}.svg`}
-                      alt={char.name}
-                      className="h-12 w-12 object-contain"
-                    />
-                    <span className="text-xs font-bold text-white">
-                      {char.name}
-                    </span>
-                    <span
-                      className="text-[10px]"
-                      style={{ color: unlocked ? char.themeColor : "#71717A" }}
-                    >
-                      {unlocked ? "Disponible" : "Bloqueado"}
-                    </span>
+                    {claimingStreak
+                      ? "..."
+                      : streakStatus.canClaim
+                        ? "Reclamar"
+                        : "Reclamado"}
                   </button>
-                );
-              })}
-            </div>
-          </div>
+                </div>
+              </section>
 
-          <div className="grid gap-6 md:grid-cols-2">
-            {/* Selector de dificultad */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                2. Nivel de Dificultad IA
-              </p>
-              <div className="grid gap-2.5 sm:grid-cols-3">
-                {DIFFICULTIES.map((diff) => {
-                  const active = difficulty === diff.id;
-                  return (
-                    <button
-                      key={diff.id}
-                      type="button"
-                      onClick={() => setDifficulty(diff.id)}
-                      className={cn(
-                        "rounded-xl border p-3.5 text-left transition-all",
-                        active
-                          ? "border-cyan-400 bg-cyan-400/10"
-                          : "border-white/10 bg-zinc-950/70 hover:border-white/25"
-                      )}
-                    >
-                      <div className="flex items-center justify-between gap-1">
-                        <p className="font-display text-sm font-bold text-white">
-                          {diff.label}
-                        </p>
-                        <span className="font-mono text-[10px] font-bold text-amber-400">
-                          +{diff.reward}🪙
-                        </span>
-                      </div>
-                      <p className="mt-1 text-[11px] leading-snug text-zinc-400">
-                        {diff.desc}
+              {/* Abajo: Tienda */}
+              <section className="relative flex min-h-0 flex-1 flex-col justify-between overflow-hidden rounded-2xl border border-purple-400/35 bg-gradient-to-br from-[#160b24] via-[#100a1a] to-[#0a0a12] p-3 sm:p-4">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-purple-400/40 bg-purple-500/20 text-purple-300 shadow-[0_0_14px_rgba(168,85,247,0.25)]">
+                      <ShoppingBag className="h-5 w-5" />
+                    </div>
+                    <div>
+                      <h3 className="font-display text-xs font-extrabold uppercase tracking-wide text-white sm:text-sm">
+                        Tienda
+                      </h3>
+                      <p className="text-[10px] text-purple-200/75 sm:text-xs">
+                        Cofres, artefactos y luchadores
                       </p>
-                    </button>
-                  );
-                })}
-              </div>
-            </div>
+                    </div>
+                  </div>
+                  <Sparkles className="h-4 w-4 shrink-0 text-purple-300" />
+                </div>
 
-            {/* Selector de rival IA */}
-            <div className="space-y-2.5">
-              <p className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                3. Rival de la IA
-              </p>
-              <div className="grid grid-cols-4 gap-2">
-                {CHARACTERS.map((char) => {
-                  const active = aiOpponentId === char.id;
-                  return (
-                    <button
-                      key={char.id}
-                      type="button"
-                      onClick={() => setAiOpponentId(char.id)}
-                      className={cn(
-                        "flex flex-col items-center rounded-xl border px-2 py-2 transition-all",
-                        active
-                          ? "border-white bg-white/10"
-                          : "border-white/10 bg-zinc-950/70 hover:border-white/25"
-                      )}
-                    >
-                      <span
-                        className="text-xs font-bold"
-                        style={{ color: char.themeColor }}
-                      >
-                        {char.name}
-                      </span>
-                      <span className="text-[10px] text-zinc-500">
-                        HP {char.stats.hp}
-                      </span>
-                    </button>
-                  );
-                })}
-              </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="truncate text-[10px] text-zinc-400 sm:text-xs">
+                    Mejora tus stats en combate
+                  </span>
+                  <Link
+                    href="/shop"
+                    className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-gradient-to-r from-purple-500 to-fuchsia-500 px-3.5 py-2 font-display text-xs font-black uppercase tracking-wider text-white shadow-[0_0_16px_rgba(168,85,247,0.35)] transition-transform hover:scale-[1.02]"
+                  >
+                    Entrar →
+                  </Link>
+                </div>
+              </section>
             </div>
           </div>
 
-          <div className="flex flex-col items-center justify-between gap-4 border-t border-white/10 pt-5 sm:flex-row">
-            <div className="flex items-center gap-2 text-xs text-zinc-400">
-              <Flame className="h-4 w-4 text-amber-400" />
-              <span>
-                Victoria: +20/+35/+50 Coins • Derrota: +5 Coins de consolación.
-              </span>
-            </div>
-
-            <Button
-              size="lg"
-              className="w-full sm:w-auto"
-              onClick={handleStartAIFight}
+          {/* 4. FILA INFERIOR (3 Tarjetas Compactas) */}
+          <div className="grid shrink-0 grid-cols-3 gap-2.5 sm:gap-3">
+            {/* Crear sala (botón azul) */}
+            <Link
+              href="/create-room"
+              className="flex items-center justify-between gap-2 rounded-2xl border border-blue-500/35 bg-[#0a1020] px-3 py-2.5 transition-all hover:border-blue-400/60 sm:px-4"
             >
-              <Swords className="h-4 w-4" />
-              Jugar 1 vs 1 (vs IA)
-            </Button>
-          </div>
-        </CardContent>
-      </Card>
-
-      {/* Accesos secundarios */}
-      <div className="grid gap-4 sm:grid-cols-3">
-        <Link href="/shop">
-          <Card className="h-full border-amber-400/20 transition-colors hover:border-amber-400/45">
-            <CardContent className="flex items-center justify-between p-5">
-              <div>
-                <h2 className="font-display text-lg font-bold text-white">
-                  Tienda de Artefactos
-                </h2>
-                <p className="mt-1 text-sm text-zinc-400">
-                  16 armas y accesorios exclusivos con mejoras reales de combate.
+              <div className="min-w-0">
+                <p className="truncate font-display text-xs font-bold text-white sm:text-sm">
+                  Crear sala
+                </p>
+                <p className="hidden truncate text-[10px] text-zinc-400 sm:block">
+                  1 vs 1 con amigos
                 </p>
               </div>
-              <ShoppingBag className="h-8 w-8 shrink-0 text-amber-400" />
-            </CardContent>
-          </Card>
-        </Link>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-blue-500 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-[0_0_12px_rgba(59,130,246,0.4)]">
+                <PlusSquare className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Crear</span>
+              </span>
+            </Link>
 
-        <Link href="/ranking">
-          <Card className="h-full transition-colors hover:border-white/25">
-            <CardContent className="flex items-center justify-between p-5">
-              <div>
-                <h2 className="font-display text-lg font-bold text-white">
+            {/* Unirse (botón morado) */}
+            <Link
+              href="/join-room"
+              className="flex items-center justify-between gap-2 rounded-2xl border border-purple-500/35 bg-[#120b1f] px-3 py-2.5 transition-all hover:border-purple-400/60 sm:px-4"
+            >
+              <div className="min-w-0">
+                <p className="truncate font-display text-xs font-bold text-white sm:text-sm">
+                  Unirse
+                </p>
+                <p className="hidden truncate text-[10px] text-zinc-400 sm:block">
+                  Código de 6 letras
+                </p>
+              </div>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-purple-500 px-2.5 py-1.5 text-[11px] font-bold text-white shadow-[0_0_12px_rgba(168,85,247,0.4)]">
+                <LogIn className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Entrar</span>
+              </span>
+            </Link>
+
+            {/* Ranking Global (botón dorado) */}
+            <Link
+              href="/ranking"
+              className="flex items-center justify-between gap-2 rounded-2xl border border-amber-400/35 bg-[#171208] px-3 py-2.5 transition-all hover:border-amber-300/60 sm:px-4"
+            >
+              <div className="min-w-0">
+                <p className="truncate font-display text-xs font-bold text-white sm:text-sm">
                   Ranking Global
-                </h2>
-                <p className="mt-1 text-sm text-zinc-400">
-                  Consulta tu posición y compite por el top de Xela.
+                </p>
+                <p className="hidden truncate text-[10px] text-zinc-400 sm:block">
+                  Top jugadores Xela
                 </p>
               </div>
-              <Trophy className="h-8 w-8 shrink-0 text-cyan-400" />
-            </CardContent>
-          </Card>
-        </Link>
-
-        <Link href="/profile">
-          <Card className="h-full transition-colors hover:border-white/25">
-            <CardContent className="flex items-center justify-between p-5">
-              <div>
-                <h2 className="font-display text-lg font-bold text-white">
-                  Personalizar Perfil
-                </h2>
-                <p className="mt-1 text-sm text-zinc-400">
-                  Desbloquea avatares exclusivos con tus Xela Coins.
-                </p>
-              </div>
-              <img
-                src={avatar.src}
-                alt={avatar.name}
-                className="h-11 w-11 shrink-0 rounded-xl border border-white/15"
-              />
-            </CardContent>
-          </Card>
-        </Link>
+              <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-400 px-2.5 py-1.5 text-[11px] font-bold text-black shadow-[0_0_12px_rgba(251,191,36,0.4)]">
+                <Trophy className="h-3.5 w-3.5" />
+                <span className="hidden md:inline">Ver Top</span>
+              </span>
+            </Link>
+          </div>
+        </div>
       </div>
     </div>
   );

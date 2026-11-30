@@ -8,290 +8,86 @@ INSTRUCCIONES MAESTRAS PARA ANTIGRAVITY: DUELO EXTREMO (MADE BY XELA) - v2.0.0
 
 DIRECTRIZ DE EJECUCION (OPTIMIZACION DE CREDITOS Y CONTEXTO):
 
-NO escanees todo el repositorio ni leas archivos innecesarios. La configuracion 
-
-de Firebase (Auth + Firestore en coleccion users/{uid}), la persistencia offline, 
-
-la orientacion horizontal (LandscapeGuard.tsx / AndroidManifest) y los 7 audios 
-
-en public/assets/audio/ ya existen. 
-
-Ve DIRECTAMENTE a crear/editar los archivos detallados en cada seccion.
-
-
+NO escanees todo el proyecto ni modifiques el motor de pelea (PhaserArena.tsx, 
+FightScene.ts), ni SoundManager.ts, ni LoadingScreen.tsx, ya que funcionan 
+perfectamente. 
+Edita UNICAMENTE los archivos listados en estas 4 tareas puntuales:
 
 --------------------------------------------------------------------------------
-
-1. IDENTIDAD VISUAL Y LOGOTIPO PROPIO VECTORIAL (SVG RESPONSIVE)
+TAREA 1: REDISEÑO DEL DASHBOARD HORIZONTAL (ESTILO BRAWL STARS / CYBER-ARCADE)
+--------------------------------------------------------------------------------
+Archivo a editar: `src/app/dashboard/page.tsx` (y `src/components/layout/Navbar.tsx` 
+si interfiere con la barra lateral).
+Reemplazar el disenio vertical actual por una interfaz horizontal de pantalla 
+completa (sin scroll vertical innecesario en paisaje), igual a la referencia:
+1. Barra Superior Compacta (Top Bar):
+   - Izquierda: Avatar del luchador activo + "Hola, [NombreUsuario]" (con boton 
+     lapiz para editar apodo) + "Luchador activo: [Nombre]".
+   - Centro: Estadisticas claras con iconos neon -> PUNTOS, VICTORIAS, RACHA.
+   - Derecha: Contador de Monedas Xela con boton `+` y acceso rapido a Perfil/Salir.
+2. Barra Lateral Izquierda (Sidebar de Navegacion Vertical Compacta):
+   - Logo pequenio arriba + botones con icono y texto corto: Inicio (activo con 
+     brillo cian), Arena, Luchadores, Tienda, Ranking, Perfil, Configuracion/Salir.
+3. Area Central y Derecha (Grid 2 Columnas en Horizontal):
+   - Tarjeta Principal (Izquierda, ~60% ancho): "Combate rapido" con etiqueta 
+     "Modo recomendado". Muestra el arte/avatar del luchador seleccionado vs el 
+     rival con un "VS" luminoso en el centro, selector rapido de personaje/dificultad 
+     y un gran boton cian brillante "JUGAR 1 VS 1 >" que inicia la pelea al instante.
+   - Columna Derecha (~40% ancho, 2 tarjetas apiladas):
+     * Arriba: "Recompensa diaria" con icono de regalo, contador/estado y boton 
+       dorado "Reclamar" (logica de reinicio diario a las 12:00 AM medianoche 
+       comparando fecha YYYY-MM-DD para sumar racha).
+     * Abajo: "Tienda" con icono de cofre morado y boton "Entrar ->".
+4. Fila Inferior (3 Tarjetas Compactas):
+   - "Crear sala" (boton azul), "Unirse" (boton morado), "Ranking Global" (boton dorado).
+5. Mantener intacta la lectura/escritura de Firestore con `{ merge: true }` y 
+   valores por defecto (`??`) para no perder monedas ni desbloqueos.
 
 --------------------------------------------------------------------------------
-
-Reemplazar el logotipo antiguo de Xela por un emblema propio de "DUELO EXTREMO" 
-
-disenado en SVG puro y limpio (sin aspecto generico de IA):
-
-1. Crear src/components/ui/GameLogo.tsx (componente SVG responsive con props 
-
-   size / showTagline):
-
-   - Emblema: Escudo hexagonal oscuro (#0A0E17) con borde biselado metalico, 
-
-     atravesado por dos filos/rayos cruzados formando una "X" dinamica 
-
-     (filo izquierdo azul cian #00F0FF, filo derecho rojo carmesi #FF1E42).
-
-   - Tipografia integrada: "DUELO" en blanco titanio con corte geometrico y 
-
-     "EXTREMO" en degradado fuego/carmesi, acompaniado de un discreto sello 
-
-     "BY XELA" en pequenio debajo.
-
-   - Debe ser 100% responsive (adaptable a navbar, pantalla de carga, login y 
-
-     landing web sin deformarse).
-
-2. Actualizar tambien el icono/favicon de la web (src/app/icon.svg o favicon) 
-
-   con este mismo emblema hexagonal.
-
-
+TAREA 2: CORREGIR INICIO DE SESION CON GOOGLE (WEB Y APK CAPACITOR)
+--------------------------------------------------------------------------------
+Archivos a revisar/editar: `src/lib/auth.ts` y `src/app/login/page.tsx` / `register/page.tsx`.
+1. En Web: Asegurar que `signInWithPopup(auth, googleProvider)` maneje bien el 
+   resultado y, si el navegador bloquea popups (como Firefox/movil), haga fallback 
+   automatico a `signInWithRedirect(auth, googleProvider)` + `getRedirectResult(auth)` 
+   al cargar la pagina.
+2. En APK Android (`Capacitor.isNativePlatform()`): `signInWithPopup` suele fallar 
+   en WebView de Android. Configurar el flujo para usar `signInWithRedirect` o 
+   manejar el error mostrando un mensaje claro si falta el SHA-1 en Firebase Console, 
+   y asegurar que tras autenticar cree/fusione el perfil en `users/{uid}` con 
+   `ensureUserProfile` y redirija a `/dashboard`.
 
 --------------------------------------------------------------------------------
-
-2. SEPARACION DE EXPERIENCIA: WEB LANDING VS. APK NATIVA (CAPACITOR)
+TAREA 3: BOTON "VOLVER" INTELIGENTE EN PAGINAS LEGALES
+--------------------------------------------------------------------------------
+Archivos a editar: `src/app/legal/terminos/page.tsx`, `src/app/legal/privacidad/page.tsx`, 
+`src/app/legal/cookies/page.tsx` (o su layout comun en `src/app/legal/layout.tsx`).
+1. Cambiar el enlace fijo `<Link href="/">Volver al inicio</Link>` por un boton 
+   que ejecute `router.back()` (de `next/navigation`).
+2. Si `window.history.length <= 1` (el usuario abrio el enlace directo en pestana 
+   nueva), entonces si hacer fallback a `router.push('/')` o `router.push('/dashboard')` 
+   si tiene sesion iniciada. Asi si venia del Login o del Dashboard, regresa 
+   exactamente donde estaba.
 
 --------------------------------------------------------------------------------
-
-Detectar la plataforma mediante Capacitor.isNativePlatform():
-
-
-
-A) SI ES NAVEGADOR WEB (!Capacitor.isNativePlatform()) EN LA RUTA RAIZ (/):
-
-   Mostrar una Landing Page profesional, oscura, cyber-arcade y optimizada para 
-
-   Google (SEO), SIN obligar a iniciar sesion para verla:
-
-   1. Hero Section:
-
-      - Logotipo GameLogo de Duelo Extremo, titulo H1 claro para SEO ("Duelo 
-
-        Extremo - Juego de Combates 1v1 Arcade Online y Offline"), descripcion 
-
-        concisa del juego (combates rapidos al mejor de 3 rondas, luchadores 
-
-        articulados, modo contra IA o salas 1v1, sincronizacion en la nube).
-
-      - Casilla de verificacion (Checkbox) OBLIGATORIA antes de habilitar los 
-
-        botones de accion: "He leido y acepto los Terminos y Condiciones, la 
-
-        Politica de Privacidad y el uso de Cookies." (con enlaces que abren 
-
-        LegalModal.tsx).
-
-      - 2 Botones principales (deshabilitados visualmente hasta marcar la casilla):
-
-        * Boton 1 (Primario Cian): "JUGAR EN WEB" -> Lleva al flujo de Login / 
-
-          Dashboard del juego.
-
-        * Boton 2 (Secundario Rojo/Dorado): "DESCARGAR APK (ANDROID)" -> Lee el 
-
-          enlace directo apkUrl desde Firestore (apps_config/duelo_extremo) e 
-
-          inicia la descarga directa del instalador. Muestra debajo la version 
-
-          actual (ej. v2.0.0 • Android 8.0+).
-
-   2. Seccion Informativa y Legal en la Web:
-
-      - Tarjetas breves con caracteristicas clave (Modo Offline/Online, 60 FPS, 
-
-        Progreso Guardado con Xela ID, Controles Tactiles y Teclado).
-
-      - Footer limpio con enlaces directos a /legal/terminos, /legal/privacidad 
-
-        y /legal/cookies.
-
-
-
-B) SI ES APK INSTALADA EN ANDROID (Capacitor.isNativePlatform() === true):
-
-   1. OCULTAR por completo la landing page y el boton de "Descargar APK".
-
-   2. En cuanto abre la app en horizontal:
-
-      - Ejecutar UpdateModal.tsx en segundo plano: si hay internet, consulta 
-
-        Firestore apps_config/duelo_extremo; si latestVersion > APP_VERSION 
-
-        ("2.0.0"), muestra modal con boton "ACTUALIZAR AHORA" que abre apkUrl 
-
-        con @capacitor/browser para instalar encima sin borrar datos.
-
-      - Si no hay internet, omitir verificacion y permitir jugar offline.
-
-      - Mostrar directamente la Pantalla de Carga profesional -> Login / Crear 
-
-        Cuenta (con casilla de aceptacion de Terminos, Privacidad y Cookies en 
-
-        el registro) o entrar directo al Dashboard si la sesion ya esta guardada.
-
-
+TAREA 4: BOTON ATRAS DE ANDROID CON HISTORIAL Y MODAL DE CONFIRMACION DE SALIDA
+--------------------------------------------------------------------------------
+Archivo a editar: `src/components/layout/AndroidBackHandler.tsx`.
+1. Asegurar que `@capacitor/app` este instalado y escuchando el evento `backButton`.
+2. Cuando el usuario presione el boton fisico/gesto "Atras" en Android:
+   - Si hay algun modal abierto (LegalModal, etc.), cerrarlo primero.
+   - Si esta en una ruta secundaria (`/shop`, `/fighters`, `/ranking`, `/profile`, 
+     `/create-room`, `/join-room`, `/legal/*`), navegar atras dentro de la app 
+     (`router.back()` o `router.push('/dashboard')`) en lugar de cerrar la app.
+   - Si esta en `/fight`, pedir confirmacion para abandonar el combate hacia `/dashboard`.
+   - SOLO si esta en la pantalla raiz (`/dashboard` o `/login`), mostrar un modal 
+     estetico en pantalla: "¿Seguro que quieres salir de Duelo Extremo?" con 
+     botones "Cancelar" y "Salir" (`App.exitApp()`).
 
 --------------------------------------------------------------------------------
-
-3. SEO COMPLETO PARA GOOGLE EN LA VERSION WEB (src/app/layout.tsx)
-
+COMPILACION FINAL
 --------------------------------------------------------------------------------
-
-1. Configurar Metadata de Next.js en src/app/layout.tsx:
-
-   - title: "Duelo Extremo | Juego de Peleas 1v1 Arcade Online y APK Android"
-
-   - description: "Descarga la APK o juega gratis en linea Duelo Extremo. 
-
-     Combates 1v1 en tiempo real, luchadores cyber-ninja, modo sin internet y 
-
-     ranking global. Creado por Xela."
-
-   - keywords: ["Duelo Extremo", "juego de peleas 1v1", "descargar apk peleas", 
-
-     "juego arcade android", "juegos web gratis", "Xela"]
-
-   - openGraph y twitter cards configurados, robots: { index: true, follow: true }.
-
-   - Schema JSON-LD de tipo VideoGame (ApplicationCategory: "Game", 
-
-     OperatingSystem: "Android, Web Browser", Offers: Price "0").
-
-2. Verificar que public/robots.txt y public/sitemap.xml apunten correctamente 
-
-   a https://xela-omega.vercel.app.
-
-
-
---------------------------------------------------------------------------------
-
-4. PANTALLA DE CARGA PROFESIONAL E ILUSTRADA (src/components/loading/LoadingScreen.tsx)
-
---------------------------------------------------------------------------------
-
-Disenio limpio, sin textos innecesarios, identico a la referencia visual:
-
-1. Fondo ilustrado cyber-arena en CSS/Canvas/SVG:
-
-   - Horizonte nocturno futurista con luna llena, siluetas de rascacielos con 
-
-     luces neon y el emblema "X" iluminado en el centro del fondo.
-
-   - Resplandores de energia choque lateral: azul cian (#00F0FF) a la izquierda 
-
-     y rojo carmesi (#FF1E42) a la derecha.
-
-2. Elementos en pantalla (solo lo esencial):
-
-   - Arriba izquierda: GameLogo pequenio + "XELA PRESENTA".
-
-   - Arriba derecha: "COMBATE • DEMUESTRA • GANA".
-
-   - Centro: Logotipo principal grande "DUELO EXTREMO" con brillo neon.
-
-   - Abajo: Barra de progreso biselada de 0% a 100% con porcentaje numerico y 
-
-     una sola linea corta de consejo debajo (ej. "Consejo: Usa el boton K.O. 
-
-     cuando tu barra de energia este llena.").
-
-3. Audio al cargar: Disparar soundManager.playIntro() al iniciar (con desbloqueo 
-
-   al primer toque) y al llegar a 100% pasar al juego con lobby_bgm.mp3 en bucle.
-
-
-
---------------------------------------------------------------------------------
-
-5. SISTEMA DE AUDIO 100% REAL EN .MP3 (ELIMINAR SINTETIZADORES VIEJOS)
-
---------------------------------------------------------------------------------
-
-En src/game/SoundManager.ts, eliminar todo sonido sintetizado por codigo y usar 
-
-Howler.js con los archivos reales de public/assets/audio/:
-
-- intro.mp3: Al iniciar la pantalla de carga (una vez).
-
-- lobby_bgm.mp3: En bucle infinito (loop: true) en el dashboard y menus.
-
-- bell.mp3: Al pulsar "Jugar 1 vs 1" y al iniciar cada ronda.
-
-- battle_bgm.mp3: Detiene lobby_bgm.mp3 y suena en bucle (loop: true) en pelea.
-
-- hit_light.mp3: Golpe ligero.
-
-- hit_heavy.mp3: Golpe fuerte.
-
-- ko_voice.mp3: Suena TANTO al presionar el boton K.O./Especial como al 
-
-  derrotar al oponente en una ronda.
-
-
-
---------------------------------------------------------------------------------
-
-6. PERSONAJES ARTICULADOS Y ESCENA DE BATALLA HORIZONTAL
-
---------------------------------------------------------------------------------
-
-En la escena de combate (src/app/fight/ y src/game/):
-
-1. Personajes Articulados en Canvas (escala 1.6x, estilo cyber-ninja):
-
-   - Sombra dinamica en el piso, piernas articuladas (muslo, rodilla, bota), 
-
-     torso blindado con nucleo brillante en el pecho, brazos articulados con 
-
-     guantes energeticos, cabeza con visor luminoso y cinta trasera animada 
-
-     al viento.
-
-   - Accesorios equipados (katanas, shurikens, auras) dibujados encima con 
-
-     contorno brillante (glow) para que destaquen sin romper el estilo.
-
-   - Estelas de golpe, destellos de impacto, numeros de dano y vibracion leve 
-
-     de camara en golpes fuertes y K.O.
-
-2. Combate al Mejor de 3 Rondas: Gana el primero en llegar a 2 victorias 
-
-   (2-0 termina directo; solo se juega Ronda 3 si empatan 1-1).
-
-3. Controles Tactiles Horizontales (APK y Movil Web): Cruceta izquierda; 
-
-   boton de Salto y 3 botones claros a la derecha (Ligero, Fuerte y K.O.).
-
-4. Proteccion de Datos: Toda lectura/escritura en Firestore debe usar 
-
-   { merge: true } y valores por defecto (??) para conservar monedas, nivel, 
-
-   personajes e inventario previos de los usuarios actuales.
-
-
-
---------------------------------------------------------------------------------
-
-7. COMPILACION Y SINCRONIZACION FINAL
-
---------------------------------------------------------------------------------
-
-Al finalizar todos los archivos:
-
-1. Ejecutar `npm run build` y asegurar 0 errores de TypeScript/Next.js.
-
-2. Ejecutar `npx cap sync android` para sincronizar la web, iconos y audios 
-
-   con el proyecto de Android Studio.
-
+Al terminar estas 4 tareas:
+1. Ejecutar `npm run typecheck && npm run build` (0 errores).
+2. Ejecutar `NEXT_PUBLIC_OFFLINE_APK=true npm run build && npx cap sync android`.
 ================================================================================

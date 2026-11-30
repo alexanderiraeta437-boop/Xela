@@ -8,7 +8,12 @@ import { AuthCard } from "@/components/auth/AuthCard";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { loginWithEmail, loginWithGoogle } from "@/lib/auth";
+import {
+  completeGoogleRedirectLogin,
+  getGoogleAuthErrorMessage,
+  loginWithEmail,
+  loginWithGoogle,
+} from "@/lib/auth";
 import { getCachedSession } from "@/lib/session";
 import { getFirebaseAuthErrorMessage } from "@/lib/utils";
 
@@ -22,7 +27,31 @@ export default function LoginPage() {
   useEffect(() => {
     if (getCachedSession()) {
       router.replace("/dashboard");
+      return;
     }
+
+    let cancelled = false;
+    setSubmitting(true);
+    void completeGoogleRedirectLogin()
+      .then((user) => {
+        if (!cancelled && user) {
+          router.replace("/dashboard");
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setError(getGoogleAuthErrorMessage(err));
+        }
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setSubmitting(false);
+        }
+      });
+
+    return () => {
+      cancelled = true;
+    };
   }, [router]);
 
   const handleEmailLogin = async (e: React.FormEvent) => {
@@ -44,10 +73,12 @@ export default function LoginPage() {
     setError(null);
     setSubmitting(true);
     try {
-      await loginWithGoogle();
-      router.push("/dashboard");
+      const user = await loginWithGoogle();
+      if (user) {
+        router.push("/dashboard");
+      }
     } catch (err) {
-      setError(getFirebaseAuthErrorMessage(err));
+      setError(getGoogleAuthErrorMessage(err));
     } finally {
       setSubmitting(false);
     }

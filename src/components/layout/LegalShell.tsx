@@ -1,8 +1,12 @@
+"use client";
+
 import React from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ArrowLeft } from "lucide-react";
 import { Logo } from "@/components/Logo";
 import { Footer } from "@/components/layout/Footer";
+import { getCachedSession } from "@/lib/session";
 
 interface LegalShellProps {
   title: string;
@@ -11,6 +15,16 @@ interface LegalShellProps {
 }
 
 export function LegalShell({ title, updatedAt, children }: LegalShellProps) {
+  const router = useRouter();
+
+  const handleBack = () => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      router.back();
+      return;
+    }
+    router.push(getCachedSession() ? "/dashboard" : "/");
+  };
+
   return (
     <div className="flex min-h-screen flex-col bg-[#050507]">
       <header className="border-b border-white/10 bg-[#050507]/90 backdrop-blur-xl">
@@ -18,13 +32,14 @@ export function LegalShell({ title, updatedAt, children }: LegalShellProps) {
           <Link href="/">
             <Logo size="sm" />
           </Link>
-          <Link
-            href="/"
-            className="inline-flex items-center gap-2 text-sm text-zinc-400 transition-colors hover:text-white"
+          <button
+            type="button"
+            onClick={handleBack}
+            className="inline-flex items-center gap-2 rounded-lg border border-white/10 bg-zinc-900/80 px-3 py-1.5 text-sm font-medium text-zinc-300 transition-colors hover:border-cyan-400/40 hover:text-white"
           >
             <ArrowLeft className="h-4 w-4" />
-            Volver al inicio
-          </Link>
+            Volver
+          </button>
         </div>
       </header>
 
