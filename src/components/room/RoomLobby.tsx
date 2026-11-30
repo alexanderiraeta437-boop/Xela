@@ -17,11 +17,7 @@ import {
   leaveRoom,
   registerRoomDisconnectCleanup,
 } from "@/lib/rtdb";
-import {
-  playRoundBell,
-  stopDashboardMusic,
-  unlockBattleAudio,
-} from "@/lib/battleAudio";
+import { soundManager } from "@/game/SoundManager";
 import { useAuth } from "@/hooks/useAuth";
 import { useGameStore } from "@/stores/useGameStore";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -68,9 +64,9 @@ export function RoomLobby({ roomCode, role, onLeave }: RoomLobbyProps) {
             ? data.guestName || "Rival"
             : data.hostName || "Anfitrión";
 
-        stopDashboardMusic();
-        unlockBattleAudio();
-        playRoundBell();
+        soundManager.stopLobbyBgm();
+        soundManager.unlock();
+        soundManager.playBell();
 
         setMatchConfig({
           mode: "multiplayer",

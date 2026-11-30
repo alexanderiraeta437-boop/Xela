@@ -20,7 +20,10 @@ export interface SoundSettingsState {
 
 const AUDIO_STORAGE_KEY = "duelo_extremo_audio_settings";
 
-const AUDIO_SOURCES: Record<SoundKey, { src: string; loop: boolean; kind: "music" | "sfx" }> = {
+const AUDIO_SOURCES: Record<
+  SoundKey,
+  { src: string; loop: boolean; kind: "music" | "sfx" }
+> = {
   intro: { src: "/assets/audio/intro.mp3", loop: false, kind: "music" },
   lobby_bgm: { src: "/assets/audio/lobby_bgm.mp3", loop: true, kind: "music" },
   bell: { src: "/assets/audio/bell.mp3", loop: false, kind: "sfx" },
@@ -34,13 +37,16 @@ export const AUDIO_ASSET_URLS: readonly string[] = Object.values(AUDIO_SOURCES).
   (item) => item.src
 );
 
+/**
+ * Gestor 100% real de audio en .mp3 usando Howler.js (sin sintetizadores).
+ */
 class DueloExtremoSoundManager {
   private howls: Partial<Record<SoundKey, Howl>> = {};
   private muted = false;
   private musicVolume = 0.55;
   private sfxVolume = 0.85;
   private activeBgm: "none" | "intro" | "lobby" | "battle" = "none";
-  private desiredBgm: "none" | "lobby" | "battle" = "none";
+  private desiredBgm: "none" | "intro" | "lobby" | "battle" = "none";
   private introPlayed = false;
   private listeners = new Set<(state: SoundSettingsState) => void>();
   private initializedSettings = false;
@@ -146,7 +152,9 @@ class DueloExtremoSoundManager {
     }
 
     if (!this.muted) {
-      if (this.desiredBgm === "lobby" && this.activeBgm === "none") {
+      if (this.desiredBgm === "intro" && !this.introPlayed) {
+        this.playIntro();
+      } else if (this.desiredBgm === "lobby" && this.activeBgm !== "lobby") {
         this.startLobbyBgm();
       } else if (this.desiredBgm === "battle" && this.activeBgm !== "battle") {
         this.startBattleBgm();
@@ -155,7 +163,7 @@ class DueloExtremoSoundManager {
   }
 
   /**
-   * Precarga los 7 archivos .mp3 reportando progreso real de 0 a 7.
+   * Precarga los 7 archivos .mp3 reales reportando progreso de 0 a 7.
    */
   public preloadAll(
     onProgress?: (loaded: number, total: number) => void
@@ -181,7 +189,6 @@ class DueloExtremoSoundManager {
         }
       };
 
-      // Salvaguarda para que la carga nunca se quede bloqueada en navegadores lentos
       const safetyTimer = setTimeout(() => {
         onProgress?.(total, total);
         finish();
@@ -218,62 +225,82 @@ class DueloExtremoSoundManager {
   }
 
   /**
-   * Reproduce intro.mp3 una sola vez al llegar al 100% de carga,
-   * y al terminar inicia lobby_bgm.mp3 en bucle infinito.
+   * Reproduce intro.mp3 una sola vez al iniciar la pantalla de carga.
+   * Si el navegador bloquea el autoplay, queda listo para reproducirse al primer toque.
    */
-  public playIntroThenLobby(): void {
+  public playIntro(): void {
     if (typeof window === "undefined") return;
     this.loadPersistedSettings();
-    this.desiredBgm = "lobby";
 
-    if (this.introPlayed) {
-      this.startLobbyBgm();
-      return;
-    }
+    if (this.introPlayed) return;
+    this.desiredBgm = "intro";
 
     const intro = this.ensureHowl("intro");
-    const lobby = this.ensureHowl("lobby_bgm");
-    if (!intro || !lobby) return;
+    if (!intro) return;
 
-    this.stopBattleBgm();
-    lobby.stop();
+    this.howls.battle_bgm?.stop();
+    this.howls.lobby_bgm?.stop();
     intro.stop();
     intro.volume(this.muted ? 0 : this.musicVolume);
     this.activeBgm = "intro";
     this.introPlayed = true;
     this.notify();
 
-    let transitioned = false;
-    const goLobby = () => {
-      if (transitioned) return;
-      transitioned = true;
-      if (this.desiredBgm === "lobby") {
+    intro.once("end", () => {
+      if (this.desiredBgm === "intro") {
+        this.activeBgm = "none";
+        this.notify();
+      } else if (this.desiredBgm === "lobby") {
         this.startLobbyBgm();
       }
-    };
+    });
 
-    intro.once("end", goLobby);
     intro.once("playerror", () => {
       this.activeBgm = "none";
       this.introPlayed = false;
+      this.notify();
     });
 
     intro.play();
   }
 
+  /**
+   * Reproduce intro.mp3 (si aún no sonó) y al terminar pasa a lobby_bgm.mp3 en bucle.
+   */
+  public playIntroThenLobby(): void {
+    if (typeof window === "undefined") return;
+    this.loadPersistedSettings();
+    this.desiredBgm = "lobby";
+
+    const intro = this.ensureHowl("intro");
+    if (intro && intro.playing()) {
+      intro.once("end", () => {
+        if (this.desiredBgm === "lobby") {
+          this.startLobbyBgm();
+        }
+      });
+      return;
+    }
+
+    this.startLobbyBgm();
+  }
+
+  /**
+   * Inicia lobby_bgm.mp3 en bucle infinito (loop: true) para dashboard y menús.
+   */
   public startLobbyBgm(): void {
     if (typeof window === "undefined") return;
     this.loadPersistedSettings();
     this.desiredBgm = "lobby";
     this.stopBattleBgm();
 
-    const intro = this.ensureHowl("intro");
-    if (intro && intro.playing()) {
-      return;
-    }
-
     const lobby = this.ensureHowl("lobby_bgm");
     if (!lobby) return;
+
+    const intro = this.howls.intro;
+    if (intro && intro.playing()) {
+      intro.stop();
+    }
 
     lobby.loop(true);
     lobby.volume(this.muted ? 0 : this.musicVolume);
@@ -290,7 +317,7 @@ class DueloExtremoSoundManager {
   }
 
   public stopLobbyBgm(): void {
-    if (this.desiredBgm === "lobby") {
+    if (this.desiredBgm === "lobby" || this.desiredBgm === "intro") {
       this.desiredBgm = "none";
     }
     this.howls.intro?.stop();
@@ -301,6 +328,9 @@ class DueloExtremoSoundManager {
     }
   }
 
+  /**
+   * Detiene lobby_bgm.mp3 e inicia battle_bgm.mp3 en bucle infinito (loop: true) en pelea.
+   */
   public startBattleBgm(): void {
     if (typeof window === "undefined") return;
     this.loadPersistedSettings();
@@ -347,18 +377,22 @@ class DueloExtremoSoundManager {
     howl.play();
   }
 
+  /** Campana al pulsar "Jugar 1 vs 1" y al iniciar cada ronda (bell.mp3). */
   public playBell(): void {
     this.playSfx("bell");
   }
 
+  /** Golpe ligero (hit_light.mp3). */
   public playHitLight(): void {
     this.playSfx("hit_light");
   }
 
+  /** Golpe fuerte (hit_heavy.mp3). */
   public playHitHeavy(): void {
     this.playSfx("hit_heavy");
   }
 
+  /** K.O. / Especial (ko_voice.mp3): al pulsar K.O. y al derrotar al oponente en una ronda. */
   public playKoVoice(): void {
     this.playSfx("ko_voice");
   }

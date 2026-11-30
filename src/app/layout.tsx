@@ -7,35 +7,42 @@ import { AndroidBackHandler } from "@/components/layout/AndroidBackHandler";
 export const metadata: Metadata = {
   metadataBase: new URL("https://xela-omega.vercel.app"),
   title: {
-    default:
-      "Duelo Extremo | Juego de Peleas 1v1 Online y Offline - Made by Xela",
+    default: "Duelo Extremo | Juego de Peleas 1v1 Arcade Online y APK Android",
     template: "%s | Duelo Extremo",
   },
   description:
-    "Duelo Extremo es el juego de peleas 1v1 online y offline creado por Xela. Combate en tiempo real, luchadores únicos, ranking global y modo APK Android.",
+    "Descarga la APK o juega gratis en línea Duelo Extremo. Combates 1v1 en tiempo real, luchadores cyber-ninja, modo sin internet y ranking global. Creado por Xela.",
   keywords: [
-    "duelo extremo",
-    "juego de peleas",
-    "1v1",
-    "fighting game",
-    "xela",
-    "android",
-    "offline",
-    "phaser",
-    "multijugador",
+    "Duelo Extremo",
+    "juego de peleas 1v1",
+    "descargar apk peleas",
+    "juego arcade android",
+    "juegos web gratis",
+    "Xela",
   ],
   openGraph: {
-    title: "Duelo Extremo | Made by Xela",
+    title: "Duelo Extremo | Juego de Peleas 1v1 Arcade Online y APK Android",
     description:
-      "Juego de peleas 1v1 online y offline. Combate en tiempo real, ranking global, 8 luchadores únicos.",
+      "Descarga la APK o juega gratis en línea Duelo Extremo. Combates 1v1 en tiempo real, luchadores cyber-ninja, modo sin internet y ranking global.",
     url: "https://xela-omega.vercel.app",
+    siteName: "Duelo Extremo",
+    locale: "es_MX",
     type: "website",
-    images: [{ url: "/logo/xela-logo.svg", width: 512, height: 512 }],
+    images: [
+      {
+        url: "/logo/xela-logo.svg",
+        width: 512,
+        height: 512,
+        alt: "Duelo Extremo - Emblema Oficial",
+      },
+    ],
   },
   twitter: {
     card: "summary_large_image",
-    title: "Duelo Extremo | Made by Xela",
-    description: "Juego de peleas 1v1 online y offline hecho por Xela",
+    title: "Duelo Extremo | Juego de Peleas 1v1 Arcade Online y APK Android",
+    description:
+      "Combates 1v1 en tiempo real, luchadores cyber-ninja, modo offline y ranking global. Creado por Xela.",
+    images: ["/logo/xela-logo.svg"],
   },
   alternates: {
     canonical: "https://xela-omega.vercel.app",
@@ -63,19 +70,26 @@ const jsonLd = {
   "@context": "https://schema.org",
   "@type": "VideoGame",
   name: "Duelo Extremo",
-  alternateName: "Duelo Extremo Made by Xela",
+  alternateName: "Duelo Extremo - Made by Xela",
   description:
-    "Juego de peleas 1v1 online y offline con ranking global, 8 luchadores únicos y modo APK Android. Creado por Xela.",
+    "Descarga la APK o juega gratis en línea Duelo Extremo. Combates 1v1 en tiempo real, luchadores cyber-ninja, modo sin internet y ranking global. Creado por Xela.",
   url: "https://xela-omega.vercel.app",
+  image: "https://xela-omega.vercel.app/logo/xela-logo.svg",
   applicationCategory: "Game",
-  operatingSystem: "Web, Android",
+  operatingSystem: "Android, Web Browser",
   author: {
     "@type": "Person",
     name: "Xela",
   },
-  genre: ["Fighting", "Action"],
+  offers: {
+    "@type": "Offer",
+    price: "0",
+    priceCurrency: "USD",
+    availability: "https://schema.org/InStock",
+  },
+  genre: ["Fighting", "Arcade", "Action"],
   numberOfPlayers: { "@type": "QuantitativeValue", minValue: 1, maxValue: 2 },
-  gamePlatform: ["Web", "Android"],
+  gamePlatform: ["Web Browser", "Android"],
 };
 
 export default function RootLayout({

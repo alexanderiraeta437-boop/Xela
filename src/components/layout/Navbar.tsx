@@ -23,12 +23,6 @@ import { Button } from "@/components/ui/button";
 import { useAuth } from "@/hooks/useAuth";
 import { signOutUser } from "@/lib/auth";
 import { getAvatarById } from "@/constants/avatars";
-import {
-  isMuted,
-  subscribeAudioState,
-  toggleMute,
-  unlockBattleAudio,
-} from "@/lib/battleAudio";
 import { soundManager } from "@/game/SoundManager";
 import { cn } from "@/lib/utils";
 
@@ -46,10 +40,10 @@ export function Navbar() {
   const router = useRouter();
   const { profile, user } = useAuth();
   const [mobileOpen, setMobileOpen] = useState(false);
-  const [audioMuted, setAudioMuted] = useState(() => isMuted());
+  const [audioMuted, setAudioMuted] = useState(() => soundManager.getState().muted);
 
   useEffect(() => {
-    return subscribeAudioState((state) => {
+    return soundManager.subscribe((state) => {
       setAudioMuted(state.muted);
     });
   }, []);
@@ -114,8 +108,7 @@ export function Navbar() {
                 variant="ghost"
                 size="icon"
                 onClick={() => {
-                  unlockBattleAudio();
-                  toggleMute();
+                  soundManager.unlock();
                   soundManager.toggleMute();
                 }}
                 className={cn(

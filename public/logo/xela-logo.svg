@@ -1,12 +1,44 @@
-<!-- ... existing code ... -->
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
-    <title>Xela Logo</title>
-    
-    <g fill="#FFFFFF">
-        <!-- Trazo principal (Y / X) -->
-        <path d="M 105 90 L 172 90 L 250 190 L 328 90 L 395 90 L 162 390 L 95 390 L 217 233 Z"/>
-        
-        <!-- A estilizada con separación paralela -->
-        <path d="M 294 219 L 427 390 L 360 390 L 328 348 L 220 348 L 256 301 L 292 301 L 263 262 Z"/>
-    </g>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" fill="none">
+  <title>Duelo Extremo - By Xela</title>
+  <defs>
+    <linearGradient id="metal" x1="0" y1="0" x2="256" y2="256" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#E2E8F0" />
+      <stop offset="35%" stop-color="#64748B" />
+      <stop offset="65%" stop-color="#CBD5E1" />
+      <stop offset="100%" stop-color="#334155" />
+    </linearGradient>
+    <linearGradient id="bevel" x1="28" y1="20" x2="228" y2="236" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#00F0FF" stop-opacity="0.7" />
+      <stop offset="50%" stop-color="#94A3B8" stop-opacity="0.35" />
+      <stop offset="100%" stop-color="#FF1E42" stop-opacity="0.7" />
+    </linearGradient>
+    <linearGradient id="shield" x1="128" y1="16" x2="128" y2="240" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#12192A" />
+      <stop offset="55%" stop-color="#0A0E17" />
+      <stop offset="100%" stop-color="#06080F" />
+    </linearGradient>
+    <linearGradient id="cyanBlade" x1="36" y1="36" x2="216" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#A5F3FC" />
+      <stop offset="40%" stop-color="#00F0FF" />
+      <stop offset="100%" stop-color="#0284C7" />
+    </linearGradient>
+    <linearGradient id="crimsonBlade" x1="220" y1="36" x2="40" y2="216" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#FDA4AF" />
+      <stop offset="40%" stop-color="#FF1E42" />
+      <stop offset="100%" stop-color="#9F1239" />
+    </linearGradient>
+  </defs>
+
+  <polygon points="128,12 228,68 228,188 128,244 28,188 28,68" fill="url(#shield)" stroke="url(#metal)" stroke-width="8" stroke-linejoin="miter" />
+  <polygon points="128,25 216,74 216,182 128,231 40,182 40,74" fill="none" stroke="url(#bevel)" stroke-width="2.5" />
+  <polygon points="128,44 196,82 196,174 128,212 60,174 60,82" fill="#070A12" stroke="#1E293B" stroke-width="1.5" />
+
+  <path d="M52 54 L88 54 L144 128 L204 202 L166 202 L116 138 L66 74 Z" fill="url(#cyanBlade)" />
+  <path d="M64 58 L82 58 L136 128 L122 128 Z" fill="#E0F2FE" opacity="0.7" />
+
+  <path d="M204 54 L168 54 L112 128 L52 202 L90 202 L140 138 L190 74 Z" fill="url(#crimsonBlade)" />
+  <path d="M192 58 L174 58 L120 128 L134 128 Z" fill="#FFE4E6" opacity="0.65" />
+
+  <polygon points="128,108 144,128 128,148 112,128" fill="#0A0E17" stroke="#F8FAFC" stroke-width="2.5" />
+  <polygon points="128,118 135,128 128,138 121,128" fill="#FFFFFF" />
 </svg>

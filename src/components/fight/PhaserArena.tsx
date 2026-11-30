@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { Capacitor } from "@capacitor/core";
 import {
   ArrowLeft,
   ArrowRight,
@@ -18,16 +19,7 @@ import {
 } from "lucide-react";
 import type Phaser from "phaser";
 import { getCharacterById } from "@/constants/characters";
-import {
-  cleanupBattleAudio,
-  isMuted,
-  playRoundBell,
-  startDashboardMusic,
-  stopDashboardMusic,
-  subscribeAudioState,
-  toggleMute,
-  unlockBattleAudio,
-} from "@/lib/battleAudio";
+import { soundManager } from "@/game/SoundManager";
 import { recordMatchResult } from "@/lib/firestore";
 import { leaveRoom, resetRoomForRematch } from "@/lib/rtdb";
 import { useAuth } from "@/hooks/useAuth";
@@ -64,7 +56,9 @@ export function PhaserArena() {
 
   const [rematchNonce, setRematchNonce] = useState(0);
   const [savingStats, setSavingStats] = useState(false);
-  const [audioMuted, setAudioMuted] = useState(() => isMuted());
+  const [audioMuted, setAudioMuted] = useState(() => soundManager.getState().muted);
+  const [showTouchControls, setShowTouchControls] = useState(false);
+
   const equippedArtifactsRef = useRef<string[]>(
     profile?.equippedArtifacts?.[playerFighterId] ?? []
   );
@@ -75,9 +69,22 @@ export function PhaserArena() {
   }, [profile?.equippedArtifacts, playerFighterId]);
 
   useEffect(() => {
-    return subscribeAudioState((state) => {
+    return soundManager.subscribe((state) => {
       setAudioMuted(state.muted);
     });
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const checkTouch = () => {
+      const native = Capacitor.isNativePlatform();
+      const coarse = window.matchMedia("(pointer: coarse)").matches;
+      const smallViewport = window.innerWidth < 1024;
+      setShowTouchControls(native || coarse || smallViewport);
+    };
+    checkTouch();
+    window.addEventListener("resize", checkTouch);
+    return () => window.removeEventListener("resize", checkTouch);
   }, []);
 
   const isGuest = mode === "multiplayer" && role === "guest";
@@ -170,7 +177,7 @@ export function PhaserArena() {
 
     return () => {
       cancelled = true;
-      cleanupBattleAudio();
+      soundManager.stopBattleBgm();
       if (gameRef.current) {
         gameRef.current.destroy(true);
         gameRef.current = null;
@@ -194,8 +201,8 @@ export function PhaserArena() {
   useEffect(() => {
     if (!lastResult) return;
     const timer = setTimeout(() => {
-      startDashboardMusic();
-    }, 1700);
+      soundManager.startLobbyBgm();
+    }, 1500);
     return () => clearTimeout(timer);
   }, [lastResult]);
 
@@ -223,10 +230,10 @@ export function PhaserArena() {
   };
 
   const handleRematch = async () => {
-    stopDashboardMusic();
-    cleanupBattleAudio();
-    unlockBattleAudio();
-    playRoundBell();
+    soundManager.stopLobbyBgm();
+    soundManager.stopBattleBgm();
+    soundManager.unlock();
+    soundManager.playBell();
     resetFightState();
 
     if (mode === "multiplayer" && roomCode && role) {
@@ -248,7 +255,7 @@ export function PhaserArena() {
   };
 
   const handleExitArena = async () => {
-    cleanupBattleAudio();
+    soundManager.stopBattleBgm();
     if (mode === "multiplayer" && roomCode && role) {
       try {
         await leaveRoom(roomCode, role);
@@ -263,7 +270,7 @@ export function PhaserArena() {
   const holdProps = (btn: "left" | "right" | "jump" | "block") => ({
     onPointerDown: (e: React.PointerEvent) => {
       e.preventDefault();
-      unlockBattleAudio();
+      soundManager.unlock();
       setVirtualButton(btn, true);
     },
     onPointerUp: () => setVirtualButton(btn, false),
@@ -276,13 +283,12 @@ export function PhaserArena() {
   return (
     <div
       ref={arenaWrapperRef}
-      onPointerDown={() => unlockBattleAudio()}
+      onPointerDown={() => soundManager.unlock()}
       className="fixed inset-0 z-40 flex h-[100dvh] w-screen flex-col overflow-hidden bg-black select-none"
     >
       {/* HUD Superior Compacto y Flotante */}
-      <div className="relative z-20 border-b border-white/10 bg-[#0B0B10]/90 px-3 py-2 backdrop-blur-md sm:px-6 sm:py-2.5">
+      <div className="relative z-20 border-b border-white/10 bg-[#0A0E17]/90 px-3 py-2 backdrop-blur-md sm:px-6 sm:py-2.5">
         <div className="mx-auto grid max-w-7xl grid-cols-[auto_1fr_auto_1fr_auto] items-center gap-2 sm:gap-4">
-          {/* Botón Salir */}
           <Button
             type="button"
             variant="ghost"
@@ -335,7 +341,7 @@ export function PhaserArena() {
               <Progress
                 value={hud.p1Energy}
                 max={100}
-                indicatorColor="#38BDF8"
+                indicatorColor="#00F0FF"
                 className="h-1"
               />
               <div className="flex shrink-0 items-center gap-1" title="Rounds ganados P1">
@@ -415,7 +421,7 @@ export function PhaserArena() {
               <Progress
                 value={hud.p2Energy}
                 max={100}
-                indicatorColor="#38BDF8"
+                indicatorColor="#00F0FF"
                 className="h-1"
               />
               <div className="flex shrink-0 items-center gap-1" title="Rounds ganados P2">
@@ -425,7 +431,7 @@ export function PhaserArena() {
                     className={cn(
                       "h-2.5 w-2.5 rounded-full border transition-all",
                       idx < hud.p2RoundsWon
-                        ? "border-white shadow-[0_0_8px_rgba(255,45,149,0.85)]"
+                        ? "border-white shadow-[0_0_8px_rgba(255,30,66,0.85)]"
                         : "border-white/25 bg-zinc-900"
                     )}
                     style={
@@ -451,8 +457,8 @@ export function PhaserArena() {
               variant="ghost"
               size="sm"
               onClick={() => {
-                unlockBattleAudio();
-                toggleMute();
+                soundManager.unlock();
+                soundManager.toggleMute();
               }}
               className={cn(
                 "h-8 w-8 p-0 hover:text-white",
@@ -490,107 +496,135 @@ export function PhaserArena() {
           className="h-full w-full max-h-full max-w-full touch-none select-none [&>canvas]:mx-auto [&>canvas]:h-full [&>canvas]:w-full [&>canvas]:object-contain"
         />
 
-        {/* Controles Táctiles Superpuestos a los Lados (SOLO MÓVIL / TABLET) */}
-        {!lastResult && (
-          <div className="pointer-events-none absolute inset-x-0 bottom-4 z-30 flex items-end justify-between px-4 sm:bottom-6 sm:px-8 lg:hidden">
-            {/* Lado Izquierdo: Movimiento + Salto */}
-            <div className="pointer-events-auto flex flex-col items-center gap-2 touch-none">
+        {/* Controles Táctiles Horizontales (APK y Móvil Web):
+            Cruceta izquierda; botón de Salto y 3 botones claros a la derecha (Ligero, Fuerte y K.O.) */}
+        {!lastResult && showTouchControls && (
+          <div className="pointer-events-none absolute inset-x-0 bottom-3 z-30 flex items-end justify-between px-4 sm:bottom-5 sm:px-8">
+            {/* Cruceta Izquierda (Izquierda, Derecha y Guardia abajo) */}
+            <div className="pointer-events-auto grid grid-cols-3 grid-rows-2 items-center justify-items-center gap-1.5 rounded-2xl border border-white/10 bg-black/45 p-2 backdrop-blur-sm touch-none">
+              <div />
               <Button
                 type="button"
                 variant="secondary"
-                className="h-14 w-14 rounded-full border border-white/20 bg-zinc-900/75 p-0 backdrop-blur-sm active:scale-95 active:bg-white/25"
+                className="h-12 w-12 rounded-xl border border-white/20 bg-zinc-900/80 p-0 active:scale-95 active:bg-cyan-500/30"
                 aria-label="Saltar"
                 {...holdProps("jump")}
               >
-                <ArrowUp className="h-7 w-7 text-white" />
+                <ArrowUp className="h-6 w-6 text-cyan-300" />
               </Button>
-              <div className="flex items-center gap-3">
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="h-14 w-14 rounded-full border border-white/20 bg-zinc-900/75 p-0 backdrop-blur-sm active:scale-95 active:bg-white/25"
-                  aria-label="Mover izquierda"
-                  {...holdProps("left")}
-                >
-                  <ArrowLeft className="h-7 w-7 text-white" />
-                </Button>
-                <Button
-                  type="button"
-                  variant="secondary"
-                  className="h-14 w-14 rounded-full border border-white/20 bg-zinc-900/75 p-0 backdrop-blur-sm active:scale-95 active:bg-white/25"
-                  aria-label="Mover derecha"
-                  {...holdProps("right")}
-                >
-                  <ArrowRight className="h-7 w-7 text-white" />
-                </Button>
-              </div>
-            </div>
+              <div />
 
-            {/* Lado Derecho: Ataques + Bloqueo */}
-            <div className="pointer-events-auto grid grid-cols-2 gap-2.5 touch-none">
+              <Button
+                type="button"
+                variant="secondary"
+                className="h-13 w-13 rounded-xl border border-white/25 bg-zinc-900/85 p-0 active:scale-95 active:bg-white/25"
+                aria-label="Mover izquierda"
+                {...holdProps("left")}
+              >
+                <ArrowLeft className="h-7 w-7 text-white" />
+              </Button>
+
               <Button
                 type="button"
                 variant="outline"
-                className="h-14 w-14 flex-col gap-0.5 rounded-full border border-white/25 bg-zinc-900/75 p-0 text-[10px] backdrop-blur-sm active:scale-95"
+                className="h-13 w-13 flex-col gap-0.5 rounded-xl border border-white/25 bg-zinc-900/85 p-0 text-[9px] font-bold active:scale-95 active:bg-cyan-500/25"
+                aria-label="Bloquear"
                 {...holdProps("block")}
               >
-                <Shield className="h-5 w-5 text-zinc-200" />
-                Bloq
+                <Shield className="h-4 w-4 text-cyan-300" />
+                BLOQ
               </Button>
-              <Button
-                type="button"
-                variant="accent"
-                disabled={localEnergy < 50}
-                className="h-14 w-14 flex-col gap-0.5 rounded-full p-0 text-[10px] shadow-lg active:scale-95 disabled:opacity-40"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  triggerVirtualAttack("special");
-                }}
-              >
-                <Zap className="h-5 w-5" />
-                Esp
-              </Button>
+
               <Button
                 type="button"
                 variant="secondary"
-                className="h-14 w-14 flex-col gap-0.5 rounded-full border border-white/20 bg-zinc-900/75 p-0 text-[10px] backdrop-blur-sm active:scale-95"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  triggerVirtualAttack("light");
-                }}
+                className="h-13 w-13 rounded-xl border border-white/25 bg-zinc-900/85 p-0 active:scale-95 active:bg-white/25"
+                aria-label="Mover derecha"
+                {...holdProps("right")}
               >
-                <Swords className="h-5 w-5 text-white" />
-                Ligero
+                <ArrowRight className="h-7 w-7 text-white" />
               </Button>
+            </div>
+
+            {/* Derecha: Botón de Salto y 3 botones claros (Ligero, Fuerte y K.O.) */}
+            <div className="pointer-events-auto flex flex-col items-end gap-2 touch-none">
               <Button
                 type="button"
                 variant="secondary"
-                className="h-14 w-14 flex-col gap-0.5 rounded-full border border-white/20 bg-zinc-900/75 p-0 text-[10px] backdrop-blur-sm active:scale-95"
-                onPointerDown={(e) => {
-                  e.preventDefault();
-                  triggerVirtualAttack("heavy");
-                }}
+                className="h-12 w-24 gap-1 rounded-full border border-cyan-400/40 bg-zinc-900/85 px-3 text-xs font-bold text-cyan-200 backdrop-blur-sm active:scale-95"
+                aria-label="Salto"
+                {...holdProps("jump")}
               >
-                <Swords className="h-5 w-5 text-amber-400" />
-                Fuerte
+                <ArrowUp className="h-4 w-4 text-cyan-300" />
+                Salto
               </Button>
+
+              <div className="flex items-center gap-2.5">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="h-15 w-15 flex-col gap-0.5 rounded-full border border-white/30 bg-zinc-900/85 p-0 text-[11px] font-bold text-white backdrop-blur-sm active:scale-95"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    soundManager.unlock();
+                    triggerVirtualAttack("light");
+                  }}
+                >
+                  <Swords className="h-5 w-5 text-cyan-300" />
+                  Ligero
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="h-15 w-15 flex-col gap-0.5 rounded-full border border-amber-400/50 bg-zinc-900/85 p-0 text-[11px] font-bold text-amber-200 backdrop-blur-sm active:scale-95"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    soundManager.unlock();
+                    triggerVirtualAttack("heavy");
+                  }}
+                >
+                  <Swords className="h-5 w-5 text-amber-400" />
+                  Fuerte
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="accent"
+                  disabled={localEnergy < 50}
+                  className={cn(
+                    "h-16 w-16 flex-col gap-0.5 rounded-full border p-0 text-xs font-black tracking-wider shadow-lg active:scale-95 disabled:opacity-40",
+                    localEnergy >= 50
+                      ? "border-rose-300 bg-gradient-to-br from-[#FF1E42] to-[#F59E0B] text-white shadow-[0_0_22px_rgba(255,30,66,0.75)]"
+                      : "border-white/20 bg-zinc-900 text-zinc-400"
+                  )}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    soundManager.unlock();
+                    triggerVirtualAttack("special");
+                  }}
+                >
+                  <Zap className="h-5 w-5" />
+                  K.O.
+                </Button>
+              </div>
             </div>
           </div>
         )}
       </div>
 
       {/* Barra Inferior de Teclas (SOLO PC) */}
-      <div className="hidden border-t border-white/10 bg-[#0B0B10]/95 py-2 text-center text-xs text-zinc-400 lg:block">
+      <div className="hidden border-t border-white/10 bg-[#0A0E17]/95 py-2 text-center text-xs text-zinc-400 lg:block">
         <span className="font-semibold text-zinc-200">Controles: </span>
         <span className="font-mono text-[11px]">
-          [A / D] o [← / →] Mover • [W / ↑] Saltar • [S / ↓] Bloquear • [J] Ligero • [K] Fuerte • [L] Especial (50% energía)
+          [A / D] o [← / →] Mover • [W / ↑] Saltar • [S / ↓] Bloquear • [J] Ligero • [K] Fuerte • [L] K.O. (50% energía)
         </span>
       </div>
 
       {/* Modal de Resultado Post-Combate */}
       {lastResult && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/85 p-3 backdrop-blur-md sm:p-6">
-          <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/15 bg-[#0B0B10] p-5 text-center shadow-2xl sm:p-7">
+          <div className="max-h-[92dvh] w-full max-w-lg overflow-y-auto rounded-2xl border border-white/15 bg-[#0A0E17] p-5 text-center shadow-2xl sm:p-7">
             <Badge
               variant={lastResult.won ? "accent" : "destructive"}
               className="mb-3 px-3 py-1 text-xs uppercase tracking-widest"

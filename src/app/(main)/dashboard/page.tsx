@@ -27,11 +27,7 @@ import {
 import { getArtifactById } from "@/constants/artifacts";
 import { getAvatarById } from "@/constants/avatars";
 import { claimDailyStreakReward, getDailyStreakStatus } from "@/lib/firestore";
-import {
-  playRoundBell,
-  stopDashboardMusic,
-  unlockBattleAudio,
-} from "@/lib/battleAudio";
+import { soundManager } from "@/game/SoundManager";
 import { useAuth } from "@/hooks/useAuth";
 import { useGameStore } from "@/stores/useGameStore";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -113,9 +109,9 @@ export default function DashboardPage() {
         : aiOpponentId
     );
 
-    stopDashboardMusic();
-    unlockBattleAudio();
-    playRoundBell();
+    soundManager.stopLobbyBgm();
+    soundManager.unlock();
+    soundManager.playBell();
 
     setMatchConfig({
       mode: "ai",
@@ -471,7 +467,7 @@ export default function DashboardPage() {
               onClick={handleStartAIFight}
             >
               <Swords className="h-4 w-4" />
-              Iniciar Combate vs IA
+              Jugar 1 vs 1 (vs IA)
             </Button>
           </div>
         </CardContent>

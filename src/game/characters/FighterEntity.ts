@@ -2,12 +2,21 @@ import * as Phaser from "phaser";
 import type { CombatAction, Fighter } from "@/types";
 import {
   computeFighterArtifactBonuses,
+  getArtifactById,
   type ComputedArtifactBonuses,
 } from "@/constants/artifacts";
 import { GROUND_Y, STAGE_LEFT, STAGE_RIGHT } from "@/game/config";
 
+const FIGHTER_SCALE = 1.6;
+
 /**
- * Representación visual y física de un luchador en Phaser 3.
+ * Personaje articulado estilo cyber-ninja en escala 1.6x para Phaser 3:
+ * - Sombra dinámica en el piso
+ * - Piernas articuladas (muslo, rodilla, bota)
+ * - Torso blindado con núcleo brillante en el pecho
+ * - Brazos articulados con guantes energéticos
+ * - Cabeza con visor luminoso y cinta trasera animada al viento
+ * - Accesorios equipados (katanas, shurikens, auras) con contorno brillante
  */
 export class FighterEntity {
   public readonly fighter: Fighter;
@@ -15,17 +24,35 @@ export class FighterEntity {
   public readonly container: Phaser.GameObjects.Container;
 
   private readonly shadow: Phaser.GameObjects.Ellipse;
+  private readonly auraRing: Phaser.GameObjects.Arc;
   private readonly bodyGroup: Phaser.GameObjects.Container;
-  private readonly leftLeg: Phaser.GameObjects.Rectangle;
-  private readonly rightLeg: Phaser.GameObjects.Rectangle;
+
+  // Piernas articuladas: cadera -> muslo + rodilla + contenedor espinilla/bota
+  private readonly leftHip: Phaser.GameObjects.Container;
+  private readonly leftKneePivot: Phaser.GameObjects.Container;
+  private readonly rightHip: Phaser.GameObjects.Container;
+  private readonly rightKneePivot: Phaser.GameObjects.Container;
+
+  // Torso blindado y núcleo brillante
   private readonly torso: Phaser.GameObjects.Rectangle;
-  private readonly chestAccent: Phaser.GameObjects.Triangle;
+  private readonly armorPlate: Phaser.GameObjects.Polygon;
+  private readonly chestCoreGlow: Phaser.GameObjects.Arc;
+  private readonly chestCore: Phaser.GameObjects.Polygon;
+
+  // Brazos articulados: hombro -> brazo superior + codo + antebrazo + guante energético
+  private readonly backShoulder: Phaser.GameObjects.Container;
+  private readonly backElbow: Phaser.GameObjects.Container;
+  private readonly frontShoulder: Phaser.GameObjects.Container;
+  private readonly frontElbow: Phaser.GameObjects.Container;
+
+  // Cabeza, visor y cinta trasera animada
+  private readonly headGroup: Phaser.GameObjects.Container;
   private readonly head: Phaser.GameObjects.Rectangle;
   private readonly visor: Phaser.GameObjects.Rectangle;
-  private readonly frontArm: Phaser.GameObjects.Container;
-  private readonly backArm: Phaser.GameObjects.Container;
+  private readonly scarfSegments: Phaser.GameObjects.Rectangle[] = [];
+
+  // Escudo de bloqueo
   private readonly shieldBubble: Phaser.GameObjects.Arc;
-  private readonly auraRing: Phaser.GameObjects.Arc;
 
   public x: number;
   public y: number;
@@ -51,6 +78,8 @@ export class FighterEntity {
   private flashTimer = 0;
   public equippedArtifactIds: string[] = [];
   private artifactBonuses: ComputedArtifactBonuses;
+  private accessoryGlowRings: Phaser.GameObjects.Arc[] = [];
+  private shurikenOrbiters: Phaser.GameObjects.Container[] = [];
 
   constructor(
     scene: Phaser.Scene,
@@ -70,7 +99,6 @@ export class FighterEntity {
       this.equippedArtifactIds
     );
 
-    // Escala de HP basada en stats del personaje (ej. 85..140 -> 170..280 HP en combate)
     this.maxHp = fighter.stats.hp * 2;
     this.hp = this.maxHp;
     this.accentHex = Phaser.Display.Color.HexStringToColor(
@@ -80,158 +108,302 @@ export class FighterEntity {
     this.container = scene.add.container(this.x, this.y);
     this.container.setDepth(10);
 
-    // Sombra en el suelo
-    this.shadow = scene.add.ellipse(0, 4, 68, 16, 0x000000, 0.55);
+    // 1. Sombra dinámica en el piso
+    this.shadow = scene.add.ellipse(0, 4, 96, 20, 0x000000, 0.58);
     this.container.add(this.shadow);
 
-    // Aura de energía especial
-    this.auraRing = scene.add.circle(0, -56, 48, this.accentHex, 0.08);
-    this.auraRing.setStrokeStyle(2, this.accentHex, 0.35);
+    // Aura de energía para K.O. / Accesorios
+    this.auraRing = scene.add.circle(0, -82, 68, this.accentHex, 0.08);
+    this.auraRing.setStrokeStyle(2.5, this.accentHex, 0.48);
     this.auraRing.setVisible(false);
     this.container.add(this.auraRing);
 
-    // Cuerpo articulado
+    // Grupo del cuerpo en escala 1.6x
     this.bodyGroup = scene.add.container(0, 0);
     this.container.add(this.bodyGroup);
 
     const isHeavyBody = fighter.id === "rex";
-    const torsoW = isHeavyBody ? 42 : 34;
-    const torsoH = isHeavyBody ? 52 : 46;
+    const torsoW = isHeavyBody ? 28 : 22;
+    const torsoH = isHeavyBody ? 32 : 29;
 
-    // Piernas
-    this.leftLeg = scene.add
-      .rectangle(-9, -22, 13, 38, 0x13131d)
-      .setStrokeStyle(2, this.accentHex, 0.75);
-    this.rightLeg = scene.add
-      .rectangle(9, -22, 13, 38, 0x13131d)
-      .setStrokeStyle(2, this.accentHex, 0.75);
+    // 2. Pierna trasera (Izquierda) articulada: muslo -> rodilla -> bota
+    this.leftHip = scene.add.container(-6, -34);
+    const leftThigh = scene.add
+      .rectangle(0, 8, 9, 17, 0x0f1320)
+      .setStrokeStyle(1.5, this.accentHex, 0.75);
+    this.leftKneePivot = scene.add.container(0, 16);
+    const leftKneePad = scene.add
+      .circle(1, 0, 4.5, 0x1e293b)
+      .setStrokeStyle(1.5, this.accentHex, 0.9);
+    const leftShin = scene.add
+      .rectangle(0, 8, 8, 15, 0x141928)
+      .setStrokeStyle(1.2, this.accentHex, 0.65);
+    const leftBoot = scene.add
+      .rectangle(3, 15, 13, 6, 0x0a0e17)
+      .setStrokeStyle(1.5, this.accentHex, 0.95);
+    this.leftKneePivot.add([leftShin, leftBoot, leftKneePad]);
+    this.leftHip.add([leftThigh, this.leftKneePivot]);
 
-    // Brazo trasero
-    this.backArm = scene.add.container(-14, -64);
-    const backLimb = scene.add
-      .rectangle(8, 0, 22, 11, 0x1b1b28)
-      .setStrokeStyle(2, this.accentHex, 0.7);
-    const backFist = scene.add
-      .circle(20, 0, 7, this.accentHex)
-      .setStrokeStyle(2, 0x050507);
-    this.backArm.add([backLimb, backFist]);
+    // Pierna delantera (Derecha) articulada: muslo -> rodilla -> bota
+    this.rightHip = scene.add.container(6, -34);
+    const rightThigh = scene.add
+      .rectangle(0, 8, 9, 17, 0x131828)
+      .setStrokeStyle(1.5, this.accentHex, 0.85);
+    this.rightKneePivot = scene.add.container(0, 16);
+    const rightKneePad = scene.add
+      .circle(1, 0, 4.5, 0x1e293b)
+      .setStrokeStyle(1.5, this.accentHex, 0.95);
+    const rightShin = scene.add
+      .rectangle(0, 8, 8, 15, 0x182034)
+      .setStrokeStyle(1.2, this.accentHex, 0.8);
+    const rightBoot = scene.add
+      .rectangle(3, 15, 13, 6, 0x0a0e17)
+      .setStrokeStyle(1.5, this.accentHex, 1);
+    this.rightKneePivot.add([rightShin, rightBoot, rightKneePad]);
+    this.rightHip.add([rightThigh, this.rightKneePivot]);
 
-    // Torso
+    // 3. Brazo trasero articulado con guante energético
+    this.backShoulder = scene.add.container(-9, -56);
+    const backUpperArm = scene.add
+      .rectangle(0, 6, 7.5, 13, 0x141928)
+      .setStrokeStyle(1.4, this.accentHex, 0.75);
+    this.backElbow = scene.add.container(0, 12);
+    const backElbowPad = scene.add
+      .circle(0, 0, 3.5, 0x1e293b)
+      .setStrokeStyle(1.2, this.accentHex, 0.85);
+    const backForearm = scene.add
+      .rectangle(4, 3, 11, 7, 0x1b2236)
+      .setStrokeStyle(1.4, this.accentHex, 0.85);
+    const backGauntlet = scene.add
+      .rectangle(10, 3, 8, 8, this.accentHex, 0.95)
+      .setStrokeStyle(1.5, 0xffffff, 0.8);
+    this.backElbow.add([backForearm, backGauntlet, backElbowPad]);
+    this.backShoulder.add([backUpperArm, this.backElbow]);
+
+    // 4. Torso blindado con núcleo brillante en el pecho
     this.torso = scene.add
-      .rectangle(0, -56, torsoW, torsoH, 0x181824)
-      .setStrokeStyle(2.5, this.accentHex, 0.95);
-    this.chestAccent = scene.add.triangle(
-      0,
-      -58,
-      -10,
-      -10,
-      10,
-      -10,
-      0,
-      8,
-      this.accentHex,
-      0.9
-    );
+      .rectangle(0, -47, torsoW, torsoH, 0x111726)
+      .setStrokeStyle(1.8, this.accentHex, 0.95);
 
-    // Cabeza + detalle único
+    this.armorPlate = scene.add
+      .polygon(
+        0,
+        -48,
+        [
+          -torsoW * 0.48, -torsoH * 0.42,
+          torsoW * 0.48, -torsoH * 0.42,
+          torsoW * 0.34, torsoH * 0.36,
+          -torsoW * 0.34, torsoH * 0.36,
+        ],
+        0x1d263b,
+        0.95
+      )
+      .setStrokeStyle(1.4, 0xffffff, 0.28);
+
+    const shoulderLeft = scene.add
+      .polygon(-torsoW * 0.5, -59, [-6, -3, 6, -5, 4, 5, -5, 4], 0x1e293b)
+      .setStrokeStyle(1.4, this.accentHex, 0.95);
+    const shoulderRight = scene.add
+      .polygon(torsoW * 0.5, -59, [-4, -5, 6, -3, 5, 4, -4, 5], 0x1e293b)
+      .setStrokeStyle(1.4, this.accentHex, 0.95);
+
+    const belt = scene.add
+      .rectangle(0, -34, torsoW + 2, 4.5, 0x0a0e17)
+      .setStrokeStyle(1.2, this.accentHex, 0.8);
+
+    this.chestCoreGlow = scene.add.circle(0, -50, 8, this.accentHex, 0.35);
+    this.chestCore = scene.add
+      .polygon(0, -50, [0, -5, 5, 0, 0, 5, -5, 0], 0xffffff, 0.95)
+      .setStrokeStyle(1.5, this.accentHex, 1);
+
+    // 5. Cabeza con visor luminoso y cinta trasera animada al viento
+    this.headGroup = scene.add.container(0, -72);
+
+    // Cinta trasera (3 segmentos que ondean al viento)
+    const scarfColors = [this.accentHex, this.accentHex, 0xffffff];
+    for (let i = 0; i < 3; i++) {
+      const seg = scene.add
+        .rectangle(-12 - i * 8, -1, 10 - i * 1.5, 4.5 - i * 0.8, scarfColors[i], 0.9 - i * 0.15)
+        .setStrokeStyle(1, 0xffffff, 0.4);
+      this.scarfSegments.push(seg);
+      this.headGroup.add(seg);
+    }
+
     this.head = scene.add
-      .rectangle(0, -96, 28, 28, 0x1f1f2d)
-      .setStrokeStyle(2, 0xffffff, 0.35);
-    this.visor = scene.add.rectangle(6, -97, 15, 7, this.accentHex, 0.95);
+      .rectangle(0, 0, 19, 19, 0x161d2f)
+      .setStrokeStyle(1.6, 0xffffff, 0.45);
+    const maskLower = scene.add
+      .rectangle(1, 4.5, 17, 8, 0x0b0f19)
+      .setStrokeStyle(1, this.accentHex, 0.55);
+    this.visor = scene.add
+      .rectangle(4, -2, 12, 4.5, this.accentHex, 1)
+      .setStrokeStyle(1, 0xffffff, 0.75);
 
     const crest = this.buildHeadCrest(scene);
+    this.headGroup.add([this.head, maskLower, this.visor, ...crest]);
 
-    // Brazo delantero
-    this.frontArm = scene.add.container(10, -60);
-    const frontLimb = scene.add
-      .rectangle(10, 0, 24, 12, 0x202030)
-      .setStrokeStyle(2, this.accentHex, 0.9);
-    const frontFist = scene.add
-      .circle(23, 0, 8, this.accentHex)
-      .setStrokeStyle(2, 0x050507);
-    this.frontArm.add([frontLimb, frontFist]);
+    // 6. Brazo delantero articulado con guante energético
+    this.frontShoulder = scene.add.container(8, -55);
+    const frontUpperArm = scene.add
+      .rectangle(0, 6, 8, 13, 0x1b2236)
+      .setStrokeStyle(1.5, this.accentHex, 0.95);
+    this.frontElbow = scene.add.container(0, 12);
+    const frontElbowPad = scene.add
+      .circle(0, 0, 3.8, 0x1e293b)
+      .setStrokeStyle(1.3, this.accentHex, 0.95);
+    const frontForearm = scene.add
+      .rectangle(5, 2, 12, 7.5, 0x222c44)
+      .setStrokeStyle(1.5, this.accentHex, 1);
+    const frontGauntlet = scene.add
+      .rectangle(12, 2, 9, 9, this.accentHex, 1)
+      .setStrokeStyle(1.8, 0xffffff, 0.9);
+    this.frontElbow.add([frontForearm, frontGauntlet, frontElbowPad]);
+    this.frontShoulder.add([frontUpperArm, this.frontElbow]);
 
     // Escudo de bloqueo
-    this.shieldBubble = scene.add.circle(24, -56, 36, this.accentHex, 0.22);
-    this.shieldBubble.setStrokeStyle(3, this.accentHex, 0.85);
+    this.shieldBubble = scene.add.circle(18, -48, 28, this.accentHex, 0.22);
+    this.shieldBubble.setStrokeStyle(2.5, this.accentHex, 0.9);
     this.shieldBubble.setVisible(false);
 
     this.bodyGroup.add([
-      this.backArm,
-      this.leftLeg,
-      this.rightLeg,
+      this.backShoulder,
+      this.leftHip,
+      this.rightHip,
       this.torso,
-      this.chestAccent,
-      this.head,
-      this.visor,
-      ...crest,
-      this.frontArm,
+      this.armorPlate,
+      shoulderLeft,
+      shoulderRight,
+      belt,
+      this.chestCoreGlow,
+      this.chestCore,
+      this.headGroup,
+      this.frontShoulder,
       this.shieldBubble,
     ]);
 
+    // 7. Accesorios equipados (katanas, shurikens, auras) con glow encima
+    this.buildEquippedArtifactsVisuals(scene);
+
     this.applyFacing();
+  }
+
+  private buildEquippedArtifactsVisuals(scene: Phaser.Scene): void {
+    for (const artId of this.equippedArtifactIds) {
+      const artifact = getArtifactById(artId);
+      if (!artifact || artifact.fighterId !== this.fighter.id) continue;
+
+      const artColor = Phaser.Display.Color.HexStringToColor(
+        artifact.accentColor
+      ).color;
+
+      if (artifact.slot === "weapon") {
+        const lowerName = artifact.name.toLowerCase();
+        if (lowerName.includes("espada") || lowerName.includes("hoja")) {
+          // Katana / Espada cyber-ninja brillante en mano delantera
+          const glowBlade = scene.add
+            .polygon(24, -4, [-12, -2, 18, -3, 24, 0, 18, 3, -12, 2], artColor, 0.38)
+            .setStrokeStyle(2, 0xffffff, 0.9);
+          const katanaBlade = scene.add.polygon(
+            24,
+            -4,
+            [-10, -1.2, 17, -2, 22, 0, 17, 1.8, -10, 1.2],
+            0xffffff,
+            0.96
+          );
+          const hilt = scene.add
+            .rectangle(13, -4, 3, 8, 0xfacc15)
+            .setStrokeStyle(1, artColor, 1);
+          this.frontElbow.add([glowBlade, katanaBlade, hilt]);
+        } else if (lowerName.includes("dagas") || lowerName.includes("arco")) {
+          // Dagas gemelas + shurikens luminosos orbitales
+          const daggerGlow = scene.add
+            .polygon(18, 2, [0, -3, 14, 0, 0, 3], artColor, 0.5)
+            .setStrokeStyle(1.6, 0xffffff, 0.95);
+          const daggerCore = scene.add.polygon(
+            18,
+            2,
+            [2, -1.2, 13, 0, 2, 1.2],
+            0xffffff,
+            0.95
+          );
+          this.frontElbow.add([daggerGlow, daggerCore]);
+
+          const shuriken = scene.add.container(-16, -68);
+          const starA = scene.add
+            .polygon(0, 0, [0, -8, 2, -2, 8, 0, 2, 2, 0, 8, -2, 2, -8, 0, -2, -2], artColor, 0.95)
+            .setStrokeStyle(1.5, 0xffffff, 0.95);
+          const starGlow = scene.add.circle(0, 0, 10, artColor, 0.22);
+          shuriken.add([starGlow, starA]);
+          this.bodyGroup.add(shuriken);
+          this.shurikenOrbiters.push(shuriken);
+        } else {
+          // Guanteletes energéticos potenciados con contorno glow
+          const fistAura = scene.add
+            .circle(12, 2, 7.5, artColor, 0.38)
+            .setStrokeStyle(2, 0xffffff, 0.9);
+          const backFistAura = scene.add
+            .circle(10, 3, 6.5, artColor, 0.35)
+            .setStrokeStyle(1.8, 0xffffff, 0.85);
+          this.frontElbow.add(fistAura);
+          this.backElbow.add(backFistAura);
+        }
+      } else {
+        // Accesorio: aura brillante, capa o bufanda energética con glow
+        const accAura = scene.add
+          .circle(0, -48, 36, artColor, 0.1)
+          .setStrokeStyle(1.8, artColor, 0.72);
+        this.bodyGroup.addAt(accAura, 0);
+        this.accessoryGlowRings.push(accAura);
+
+        if (artifact.name.toLowerCase().includes("capa")) {
+          const cape = scene.add
+            .polygon(-12, -44, [4, -14, -14, 16, -2, 18, 8, -6], artColor, 0.52)
+            .setStrokeStyle(1.5, 0xffffff, 0.7);
+          this.bodyGroup.addAt(cape, 1);
+        } else if (artifact.name.toLowerCase().includes("bufanda")) {
+          const glowingScarf = scene.add
+            .rectangle(-16, -66, 22, 5, artColor, 0.85)
+            .setStrokeStyle(1.2, 0xffffff, 0.85);
+          this.headGroup.addAt(glowingScarf, 0);
+        }
+      }
+    }
   }
 
   private buildHeadCrest(scene: Phaser.Scene): Phaser.GameObjects.GameObject[] {
     switch (this.fighter.id) {
       case "kai":
         return [
-          scene.add.triangle(
-            -2,
-            -115,
-            -14,
-            8,
-            0,
-            -10,
-            14,
-            8,
-            this.accentHex,
-            0.95
-          ),
+          scene.add.triangle(-1, -12, -8, 5, 0, -6, 8, 5, this.accentHex, 0.95),
         ];
       case "nova":
-        return [
-          scene.add.rectangle(0, -112, 32, 6, this.accentHex, 0.9),
-        ];
+        return [scene.add.rectangle(0, -11, 22, 4, this.accentHex, 0.95)];
       case "rex":
-        return [
-          scene.add.rectangle(0, -114, 10, 12, this.accentHex, 1),
-        ];
+        return [scene.add.rectangle(0, -12, 7, 8, this.accentHex, 1)];
       case "lyra":
         return [
-          scene.add.triangle(
-            -16,
-            -98,
-            0,
-            -6,
-            -18,
-            8,
-            0,
-            6,
-            this.accentHex,
-            0.9
-          ),
+          scene.add.triangle(-10, -2, 0, -4, -12, 5, 0, 4, this.accentHex, 0.95),
         ];
       case "blaze":
         return [
-          scene.add.triangle(0, -116, -12, 10, 0, -14, 12, 10, 0xff5500, 1),
+          scene.add.triangle(0, -13, -7, 6, 0, -9, 7, 6, 0xff5500, 1),
         ];
       case "echo":
         return [
           scene.add
-            .circle(0, -96, 20, this.accentHex, 0.12)
-            .setStrokeStyle(2, this.accentHex, 0.8),
+            .circle(0, 0, 13, this.accentHex, 0.12)
+            .setStrokeStyle(1.5, this.accentHex, 0.85),
         ];
       case "vex":
         return [
-          scene.add.rectangle(-8, -114, 8, 8, this.accentHex, 1),
-          scene.add.rectangle(8, -114, 8, 8, 0x38bdf8, 1),
+          scene.add.rectangle(-5, -11, 5, 5, this.accentHex, 1),
+          scene.add.rectangle(5, -11, 5, 5, 0x38bdf8, 1),
         ];
       case "aether":
         return [
           scene.add
-            .ellipse(0, -122, 28, 7, 0xffffff, 0)
-            .setStrokeStyle(2.5, 0xe0e7ff, 0.95),
+            .ellipse(0, -16, 18, 4.5, 0xffffff, 0)
+            .setStrokeStyle(1.8, 0xe0e7ff, 0.95),
         ];
       default:
         return [];
@@ -251,19 +423,19 @@ export class FighterEntity {
   }
 
   public getMoveSpeed(): number {
-    // 55..100 -> ~240..390 px/s, potenciado por artefactos de velocidad
     return (155 + this.fighter.stats.speed * 2.35) * this.artifactBonuses.speedMult;
   }
 
   public getBasePower(): number {
-    // 70..100 -> ~14..22 daño base en ataque ligero, potenciado por artefactos de daño
     return (7 + this.fighter.stats.power * 0.15) * this.artifactBonuses.damageMult;
   }
 
   public getDefenseFactor(): number {
-    // 55..95 -> reducción de daño del 8% al 30%, más bonificación de artefactos de defensa
     const baseMitigation = (this.fighter.stats.defense * 0.3) / 100;
-    const totalMitigation = Math.min(0.55, baseMitigation + this.artifactBonuses.defenseBonus);
+    const totalMitigation = Math.min(
+      0.55,
+      baseMitigation + this.artifactBonuses.defenseBonus
+    );
     return 1 - totalMitigation;
   }
 
@@ -271,9 +443,6 @@ export class FighterEntity {
     return this.artifactBonuses.energyGainMult;
   }
 
-  /**
-   * Reinicia vida, energía, posición y estado del luchador para iniciar un nuevo round.
-   */
   public resetForRound(startX: number, facing: 1 | -1): void {
     this.x = startX;
     this.y = GROUND_Y;
@@ -291,14 +460,19 @@ export class FighterEntity {
     this.comboHits = 0;
     this.comboResetTimer = 0;
     this.flashTimer = 0;
-    this.torso.setFillStyle(0x181824);
-    this.head.setFillStyle(0x1f1f2d);
+    this.torso.setFillStyle(0x111726);
+    this.head.setFillStyle(0x161d2f);
     this.applyFacing();
   }
 
   public setAction(next: CombatAction): void {
     if (this.action === "ko") return;
-    if (this.action !== next || next === "light" || next === "heavy" || next === "special") {
+    if (
+      this.action !== next ||
+      next === "light" ||
+      next === "heavy" ||
+      next === "special"
+    ) {
       this.action = next;
       this.actionElapsed = 0;
       this.hasDealtHitThisAction = false;
@@ -314,7 +488,7 @@ export class FighterEntity {
   }
 
   public applyFacing(): void {
-    this.bodyGroup.setScale(this.facing, 1);
+    this.bodyGroup.setScale(this.facing * FIGHTER_SCALE, FIGHTER_SCALE);
   }
 
   public clampToArena(): void {
@@ -335,7 +509,7 @@ export class FighterEntity {
     this.container.setPosition(this.x, this.y);
     this.applyFacing();
 
-    // Escala de sombra según altura del salto
+    // Sombra dinámica según altura del salto
     const heightRatio = Phaser.Math.Clamp(
       1 - (GROUND_Y - this.y) / 220,
       0.35,
@@ -347,8 +521,8 @@ export class FighterEntity {
     if (this.flashTimer > 0) {
       this.flashTimer -= deltaMs;
       if (this.flashTimer <= 0) {
-        this.torso.setFillStyle(0x181824);
-        this.head.setFillStyle(0x1f1f2d);
+        this.torso.setFillStyle(0x111726);
+        this.head.setFillStyle(0x161d2f);
       }
     }
 
@@ -359,90 +533,146 @@ export class FighterEntity {
       }
     }
 
+    // Pulso de núcleo del pecho, auras de accesorios y shurikens orbitales
+    const corePulse = 0.85 + Math.sin(timeMs * 0.009) * 0.2;
+    this.chestCoreGlow.setScale(corePulse + (this.energy >= 50 ? 0.3 : 0));
+
+    for (const ring of this.accessoryGlowRings) {
+      ring.setScale(1 + Math.sin(timeMs * 0.007) * 0.06);
+    }
+    for (const shuriken of this.shurikenOrbiters) {
+      shuriken.angle += deltaMs * 0.38;
+      shuriken.y = -68 + Math.sin(timeMs * 0.006) * 5;
+    }
+
+    // Animación de cinta trasera al viento
+    const windBoost = Math.min(18, Math.abs(this.vx) * 0.04);
+    this.scarfSegments.forEach((seg, idx) => {
+      const wave = Math.sin(timeMs * 0.011 - idx * 0.95) * (3 + idx * 1.6);
+      seg.y = -1 + idx * 1.5 + wave * 0.55;
+      seg.x = -12 - idx * 8 - windBoost * (idx * 0.25);
+      seg.setAngle(wave * 2.2 - windBoost * 0.5);
+    });
+
     this.shieldBubble.setVisible(this.action === "block");
     this.auraRing.setVisible(this.energy >= 50 && this.action !== "ko");
     if (this.auraRing.visible) {
-      const pulse = 1 + Math.sin(timeMs * 0.008) * 0.08;
+      const pulse = 1 + Math.sin(timeMs * 0.008) * 0.09;
       this.auraRing.setScale(pulse);
     }
 
-    // Reset pose base
+    // Reset de poses articuladas
     this.bodyGroup.setAngle(0);
     this.bodyGroup.setPosition(0, 0);
-    this.leftLeg.setAngle(0);
-    this.rightLeg.setAngle(0);
-    this.frontArm.setPosition(10, -60);
-    this.frontArm.setAngle(0);
-    this.backArm.setPosition(-14, -64);
-    this.backArm.setAngle(0);
+    this.headGroup.setPosition(0, -72);
+    this.headGroup.setAngle(0);
+    this.leftHip.setAngle(0);
+    this.leftKneePivot.setAngle(0);
+    this.rightHip.setAngle(0);
+    this.rightKneePivot.setAngle(0);
+    this.frontShoulder.setPosition(8, -55);
+    this.frontShoulder.setAngle(0);
+    this.frontElbow.setAngle(0);
+    this.backShoulder.setPosition(-9, -56);
+    this.backShoulder.setAngle(0);
+    this.backElbow.setAngle(0);
 
     switch (this.action) {
       case "idle": {
-        const bob = Math.sin(timeMs * 0.006) * 2.5;
+        const bob = Math.sin(timeMs * 0.006) * 1.8;
         this.bodyGroup.y = bob;
-        this.frontArm.setAngle(-12 + Math.sin(timeMs * 0.006) * 6);
-        this.backArm.setAngle(10);
+        this.leftHip.setAngle(10);
+        this.leftKneePivot.setAngle(-14);
+        this.rightHip.setAngle(-12);
+        this.rightKneePivot.setAngle(16);
+        this.frontShoulder.setAngle(-22 + Math.sin(timeMs * 0.006) * 5);
+        this.frontElbow.setAngle(-45);
+        this.backShoulder.setAngle(16);
+        this.backElbow.setAngle(-30);
         break;
       }
       case "walk": {
         const stride = Math.sin(timeMs * 0.018);
-        this.leftLeg.setAngle(stride * 22);
-        this.rightLeg.setAngle(-stride * 22);
-        this.bodyGroup.y = Math.abs(stride) * -3;
-        this.frontArm.setAngle(-stride * 18);
-        this.backArm.setAngle(stride * 18);
+        this.leftHip.setAngle(stride * 28);
+        this.leftKneePivot.setAngle(Math.max(0, -stride * 26));
+        this.rightHip.setAngle(-stride * 28);
+        this.rightKneePivot.setAngle(Math.max(0, stride * 26));
+        this.bodyGroup.y = Math.abs(stride) * -3.5;
+        this.bodyGroup.setAngle(4);
+        this.frontShoulder.setAngle(-stride * 22);
+        this.frontElbow.setAngle(-38);
+        this.backShoulder.setAngle(stride * 22);
+        this.backElbow.setAngle(-35);
         break;
       }
       case "jump": {
-        this.leftLeg.setAngle(18);
-        this.rightLeg.setAngle(-22);
-        this.frontArm.setAngle(-35);
-        this.backArm.setAngle(30);
+        this.leftHip.setAngle(28);
+        this.leftKneePivot.setAngle(40);
+        this.rightHip.setAngle(-22);
+        this.rightKneePivot.setAngle(32);
+        this.frontShoulder.setAngle(-45);
+        this.frontElbow.setAngle(-40);
+        this.backShoulder.setAngle(35);
+        this.backElbow.setAngle(-25);
         break;
       }
       case "block": {
         this.bodyGroup.y = 4;
-        this.frontArm.setPosition(16, -66);
-        this.frontArm.setAngle(-55);
-        this.backArm.setPosition(4, -64);
-        this.backArm.setAngle(-45);
+        this.leftHip.setAngle(14);
+        this.leftKneePivot.setAngle(18);
+        this.rightHip.setAngle(-16);
+        this.rightKneePivot.setAngle(22);
+        this.frontShoulder.setPosition(11, -57);
+        this.frontShoulder.setAngle(-58);
+        this.frontElbow.setAngle(-68);
+        this.backShoulder.setPosition(2, -55);
+        this.backShoulder.setAngle(-46);
+        this.backElbow.setAngle(-58);
         break;
       }
       case "light": {
         const t = Math.min(1, this.actionElapsed / 270);
         const extend = Math.sin(t * Math.PI);
-        this.frontArm.setPosition(12 + extend * 26, -64);
-        this.frontArm.setAngle(-5);
-        this.bodyGroup.setAngle(extend * 7);
+        this.bodyGroup.setAngle(extend * 8);
+        this.frontShoulder.setPosition(9 + extend * 8, -56);
+        this.frontShoulder.setAngle(-85 * extend);
+        this.frontElbow.setAngle(0);
+        this.backShoulder.setAngle(24);
         break;
       }
       case "heavy": {
         const t = Math.min(1, this.actionElapsed / 460);
         const swing = Math.sin(t * Math.PI);
-        this.bodyGroup.setAngle(swing * 15);
-        this.rightLeg.setAngle(-swing * 68);
-        this.frontArm.setPosition(10 + swing * 22, -68);
-        this.frontArm.setAngle(-swing * 35);
+        this.bodyGroup.setAngle(swing * 16);
+        this.rightHip.setAngle(-swing * 88);
+        this.rightKneePivot.setAngle(swing * 18);
+        this.frontShoulder.setAngle(-swing * 105);
+        this.frontElbow.setAngle(-15);
         break;
       }
       case "special": {
         const t = Math.min(1, this.actionElapsed / 620);
         const surge = Math.sin(t * Math.PI);
-        this.bodyGroup.setAngle(surge * 18);
-        this.frontArm.setPosition(14 + surge * 34, -62);
-        this.backArm.setPosition(-10 + surge * 18, -62);
+        this.bodyGroup.setAngle(surge * 20);
+        this.frontShoulder.setPosition(11 + surge * 10, -56);
+        this.frontShoulder.setAngle(-92 * surge);
+        this.frontElbow.setAngle(0);
+        this.backShoulder.setPosition(-4 + surge * 8, -56);
+        this.backShoulder.setAngle(-82 * surge);
+        this.backElbow.setAngle(0);
         this.auraRing.setVisible(true);
-        this.auraRing.setScale(1.25 + surge * 0.45);
+        this.auraRing.setScale(1.25 + surge * 0.55);
         break;
       }
       case "hit": {
         this.bodyGroup.setAngle(-18);
-        this.bodyGroup.x = -4;
+        this.bodyGroup.x = -5;
+        this.headGroup.setAngle(-14);
         break;
       }
       case "ko": {
         this.bodyGroup.setAngle(-88);
-        this.bodyGroup.setPosition(-18, -14);
+        this.bodyGroup.setPosition(-24, -18);
         break;
       }
     }

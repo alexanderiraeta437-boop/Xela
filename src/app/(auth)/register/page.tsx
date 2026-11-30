@@ -3,13 +3,15 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Loader2, Mail, Lock, User } from "lucide-react";
+import { Loader2, Mail, Lock, User, Check } from "lucide-react";
 import { AuthCard } from "@/components/auth/AuthCard";
+import { LegalModal, type LegalTab } from "@/components/legal/LegalModal";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { registerWithEmail, loginWithGoogle } from "@/lib/auth";
-import { getFirebaseAuthErrorMessage } from "@/lib/utils";
+import { acceptLegalTerms } from "@/lib/firestore";
+import { cn, getFirebaseAuthErrorMessage } from "@/lib/utils";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -17,8 +19,16 @@ export default function RegisterPage() {
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [termsAccepted, setTermsAccepted] = useState(false);
+  const [legalModalOpen, setLegalModalOpen] = useState(false);
+  const [legalTab, setLegalTab] = useState<LegalTab>("terminos");
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+
+  const openLegal = (tab: LegalTab) => {
+    setLegalTab(tab);
+    setLegalModalOpen(true);
+  };
 
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -39,9 +49,22 @@ export default function RegisterPage() {
       return;
     }
 
+    if (!termsAccepted) {
+      setError(
+        "Debes aceptar los Términos y Condiciones, Política de Privacidad y Cookies para crear tu cuenta."
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await registerWithEmail(email.trim(), password, displayName.trim());
+      await acceptLegalTerms();
+      const user = await registerWithEmail(
+        email.trim(),
+        password,
+        displayName.trim()
+      );
+      await acceptLegalTerms(user.uid);
       router.push("/dashboard");
     } catch (err) {
       setError(getFirebaseAuthErrorMessage(err));
@@ -52,9 +75,18 @@ export default function RegisterPage() {
 
   const handleGoogleRegister = async () => {
     setError(null);
+    if (!termsAccepted) {
+      setError(
+        "Debes aceptar los Términos y Condiciones, Política de Privacidad y Cookies antes de registrarte."
+      );
+      return;
+    }
+
     setSubmitting(true);
     try {
-      await loginWithGoogle();
+      await acceptLegalTerms();
+      const user = await loginWithGoogle();
+      await acceptLegalTerms(user.uid);
       router.push("/dashboard");
     } catch (err) {
       setError(getFirebaseAuthErrorMessage(err));
@@ -66,7 +98,7 @@ export default function RegisterPage() {
   return (
     <AuthCard
       title="Crear Cuenta"
-      description="Únete a Xela y empieza tu camino en el ranking global."
+      description="Únete a Duelo Extremo y guarda tu progreso con Xela ID."
       footer={
         <span>
           ¿Ya tienes una cuenta?{" "}
@@ -79,6 +111,13 @@ export default function RegisterPage() {
         </span>
       }
     >
+      <LegalModal
+        open={legalModalOpen}
+        initialTab={legalTab}
+        onClose={() => setLegalModalOpen(false)}
+        onAccept={() => setTermsAccepted(true)}
+      />
+
       {error && (
         <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
           {error}
@@ -154,22 +193,71 @@ export default function RegisterPage() {
           </div>
         </div>
 
-        <p className="text-xs leading-relaxed text-zinc-500">
-          Al registrarte aceptas nuestros{" "}
-          <Link href="/legal/terminos" className="text-zinc-300 hover:underline">
-            Términos y Condiciones
-          </Link>{" "}
-          y nuestra{" "}
-          <Link
-            href="/legal/privacidad"
-            className="text-zinc-300 hover:underline"
-          >
-            Política de Privacidad
-          </Link>
-          .
-        </p>
+        {/* Casilla obligatoria de Términos, Privacidad y Cookies */}
+        <label className="flex cursor-pointer items-start gap-2.5 rounded-xl border border-white/10 bg-black/35 p-3">
+          <span className="relative mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center">
+            <input
+              type="checkbox"
+              checked={termsAccepted}
+              onChange={(e) => setTermsAccepted(e.target.checked)}
+              className="sr-only"
+              aria-label="Aceptar Términos y Condiciones, Privacidad y Cookies"
+            />
+            <span
+              className={cn(
+                "flex h-4 w-4 items-center justify-center rounded border transition-colors",
+                termsAccepted
+                  ? "border-cyan-400 bg-cyan-400 text-black"
+                  : "border-zinc-500 bg-zinc-950"
+              )}
+            >
+              {termsAccepted && <Check className="h-3 w-3 stroke-[3]" />}
+            </span>
+          </span>
+          <span className="text-xs leading-relaxed text-zinc-400">
+            He leído y acepto los{" "}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                openLegal("terminos");
+              }}
+              className="text-cyan-400 underline hover:text-cyan-300"
+            >
+              Términos y Condiciones
+            </button>
+            , la{" "}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                openLegal("privacidad");
+              }}
+              className="text-cyan-400 underline hover:text-cyan-300"
+            >
+              Política de Privacidad
+            </button>{" "}
+            y el uso de{" "}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.preventDefault();
+                openLegal("cookies");
+              }}
+              className="text-cyan-400 underline hover:text-cyan-300"
+            >
+              Cookies
+            </button>
+            .
+          </span>
+        </label>
 
-        <Button type="submit" className="w-full" size="lg" disabled={submitting}>
+        <Button
+          type="submit"
+          className="w-full"
+          size="lg"
+          disabled={submitting || !termsAccepted}
+        >
           {submitting ? (
             <>
               <Loader2 className="h-4 w-4 animate-spin" />
@@ -195,7 +283,7 @@ export default function RegisterPage() {
         size="lg"
         className="w-full"
         onClick={handleGoogleRegister}
-        disabled={submitting}
+        disabled={submitting || !termsAccepted}
       >
         <svg className="h-4 w-4" viewBox="0 0 24 24" aria-hidden="true">
           <path

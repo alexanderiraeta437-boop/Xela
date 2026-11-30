@@ -3,7 +3,7 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { AlertTriangle } from "lucide-react";
-import { cleanupBattleAudio } from "@/lib/battleAudio";
+import { soundManager } from "@/game/SoundManager";
 import { leaveRoom } from "@/lib/rtdb";
 import { useGameStore } from "@/stores/useGameStore";
 import { Button } from "@/components/ui/button";
@@ -100,7 +100,7 @@ export function AndroidBackHandler() {
 
   const leaveFightConfirmed = useCallback(async () => {
     setConfirmLeaveFight(false);
-    cleanupBattleAudio();
+    soundManager.stopBattleBgm();
     const { mode, roomCode, role, resetFightState } = useGameStore.getState();
     if (mode === "multiplayer" && roomCode && role) {
       try {

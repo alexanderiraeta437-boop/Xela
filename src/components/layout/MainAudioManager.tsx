@@ -3,7 +3,6 @@
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
 import { soundManager } from "@/game/SoundManager";
-import { setMuted as setSynthMuted, setVolume as setSynthVolume, stopBattleMusic, stopDashboardMusic } from "@/lib/battleAudio";
 
 const LOBBY_AUDIO_ROUTES = [
   "/dashboard",
@@ -16,19 +15,10 @@ const LOBBY_AUDIO_ROUTES = [
 ];
 
 /**
- * Sincroniza SoundManager (Howler.js) entre el Lobby (`lobby_bgm.mp3`) y la Arena (`/fight`),
- * desbloqueando el audio al primer toque/tecla y manteniendo los niveles de volumen.
+ * Sincroniza SoundManager (Howler.js .mp3) entre el Lobby (`lobby_bgm.mp3`) y la Arena (`/fight`).
  */
 export function MainAudioManager() {
   const pathname = usePathname();
-
-  useEffect(() => {
-    stopDashboardMusic();
-    return soundManager.subscribe((state) => {
-      setSynthMuted(state.muted);
-      setSynthVolume(state.sfxVolume);
-    });
-  }, []);
 
   useEffect(() => {
     const isLobbyRoute = LOBBY_AUDIO_ROUTES.some((route) =>
@@ -39,7 +29,6 @@ export function MainAudioManager() {
       soundManager.stopBattleBgm();
       soundManager.startLobbyBgm();
     } else if (pathname?.startsWith("/fight")) {
-      stopBattleMusic();
       soundManager.stopLobbyBgm();
     }
   }, [pathname]);

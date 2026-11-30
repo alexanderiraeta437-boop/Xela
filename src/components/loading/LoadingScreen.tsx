@@ -1,99 +1,81 @@
 "use client";
 
 import React, { useEffect, useRef, useState, useCallback } from "react";
+import { GameLogo } from "@/components/ui/GameLogo";
 import { soundManager, AUDIO_ASSET_URLS } from "@/game/SoundManager";
 
-/* ------------------------------------------------------------------ */
-/*  Tips que rotan en la parte inferior                                 */
-/* ------------------------------------------------------------------ */
 const TIPS = [
-  "Presiona J / Z para Golpe Ligero — rápido y seguro",
-  "Presiona K / X para Golpe Fuerte — más daño, más lento",
-  "Presiona L / C para el K.O. Especial — carga tu energía primero",
-  "Bloquea con la tecla de defensa para reducir el daño recibido",
-  "Juega offline: tu progreso se sincroniza al reconectarte",
-  "Mantén tu racha diaria para ganar Coins extra",
-  "El mejor de 3 rondas gana la partida — ¡no bajes la guardia!",
-  "Equipa accesorios en la Tienda para personalizar tu luchador",
-  "Desafía a la IA en dificultad Difícil para maximizar tus puntos",
-  "Crea una sala de 6 caracteres para combatir con tus amigos",
+  "Consejo: Usa el botón K.O. cuando tu barra de energía esté llena.",
+  "Consejo: Presiona J / Z para golpes rápidos y encadenar combos.",
+  "Consejo: Usa el bloqueo para reducir el daño de ataques fuertes.",
+  "Consejo: El primero en ganar 2 rondas se lleva la victoria del duelo.",
+  "Consejo: Juega offline vs IA; tu progreso se sincroniza al reconectarte.",
 ];
 
-/* ------------------------------------------------------------------ */
-/*  Sprites a precargar (beyond the 7 audio files)                     */
-/* ------------------------------------------------------------------ */
-const CHARACTER_IDS = [
-  "guerrero",
-  "ninja",
-  "mago",
-  "luchador",
-  "samurai",
-  "viking",
-  "cyborg",
-  "brawler",
+const CHARACTER_SPRITE_URLS = [
+  "/characters/kai.svg",
+  "/characters/nova.svg",
+  "/characters/rex.svg",
+  "/characters/lyra.svg",
+  "/characters/blaze.svg",
+  "/characters/echo.svg",
+  "/characters/vex.svg",
+  "/characters/aether.svg",
 ];
-const BG_IDS = ["ring", "city", "dojo", "mountain"];
 
-function buildSpriteUrls(): string[] {
-  const urls: string[] = [];
-  CHARACTER_IDS.forEach((id) => urls.push(`/characters/${id}.svg`));
-  BG_IDS.forEach((id) => urls.push(`/backgrounds/${id}.svg`));
-  return urls;
-}
-
-/* ------------------------------------------------------------------ */
-/*  Props                                                               */
-/* ------------------------------------------------------------------ */
 interface LoadingScreenProps {
   onReady: () => void;
 }
 
-/* ------------------------------------------------------------------ */
-/*  Component                                                           */
-/* ------------------------------------------------------------------ */
 export function LoadingScreen({ onReady }: LoadingScreenProps) {
-  const [progress, setProgress] = useState(0); // 0–100
+  const [progress, setProgress] = useState(0);
   const [tipIndex, setTipIndex] = useState(0);
-  const [statusText, setStatusText] = useState("Iniciando…");
   const doneRef = useRef(false);
 
-  /* ---- Rotating tips ---- */
+  /* Rotación sutil de consejo en una sola línea */
   useEffect(() => {
     const id = setInterval(() => {
       setTipIndex((i) => (i + 1) % TIPS.length);
-    }, 3000);
+    }, 3200);
     return () => clearInterval(id);
   }, []);
 
-  /* ---- Main loading sequence ---- */
+  /* Desbloqueo y disparo de intro.mp3 al primer toque/tecla */
+  useEffect(() => {
+    const handleUnlock = () => {
+      soundManager.unlock();
+      soundManager.playIntro();
+    };
+    window.addEventListener("pointerdown", handleUnlock, { passive: true });
+    window.addEventListener("keydown", handleUnlock, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", handleUnlock);
+      window.removeEventListener("keydown", handleUnlock);
+    };
+  }, []);
+
   const runLoad = useCallback(async () => {
     if (doneRef.current) return;
 
-    // Phase 1: Audio (0 → 70%)
-    setStatusText("Cargando audio…");
-    const audioCount = AUDIO_ASSET_URLS.length; // 7 files
-    let audioLoaded = 0;
+    // Disparar intro.mp3 al iniciar la pantalla de carga
+    soundManager.playIntro();
 
+    const audioCount = AUDIO_ASSET_URLS.length;
     await soundManager.preloadAll((loaded: number) => {
-      audioLoaded = loaded;
-      const pct = Math.round((audioLoaded / audioCount) * 70);
+      const pct = Math.round((loaded / audioCount) * 70);
       setProgress(pct);
     });
 
-    // Phase 2: Sprites (70 → 95%)
-    setStatusText("Cargando personajes…");
-    const spriteUrls = buildSpriteUrls();
     let spriteLoaded = 0;
-
     await Promise.allSettled(
-      spriteUrls.map(
+      CHARACTER_SPRITE_URLS.map(
         (url) =>
           new Promise<void>((resolve) => {
             const img = new Image();
             img.onload = img.onerror = () => {
               spriteLoaded++;
               const pct =
-                70 + Math.round((spriteLoaded / spriteUrls.length) * 25);
+                70 + Math.round((spriteLoaded / CHARACTER_SPRITE_URLS.length) * 28);
               setProgress(pct);
               resolve();
             };
@@ -102,187 +84,183 @@ export function LoadingScreen({ onReady }: LoadingScreenProps) {
       )
     );
 
-    // Phase 3: Finalize (95 → 100%)
-    setStatusText("¡Todo listo!");
     setProgress(100);
 
     if (doneRef.current) return;
     doneRef.current = true;
 
-    // Brief pause so player sees 100%, then start intro music
-    await new Promise((r) => setTimeout(r, 600));
-    soundManager.playIntroThenLobby();
-    await new Promise((r) => setTimeout(r, 400));
+    await new Promise((r) => setTimeout(r, 450));
+    soundManager.startLobbyBgm();
     onReady();
   }, [onReady]);
 
   useEffect(() => {
-    runLoad();
+    void runLoad();
   }, [runLoad]);
-
-  const tip = TIPS[tipIndex];
 
   return (
     <div
-      className="fixed inset-0 z-[9999] flex flex-col items-center justify-center overflow-hidden"
-      style={{ background: "#050507" }}
+      className="fixed inset-0 z-[9999] flex flex-col justify-between overflow-hidden bg-[#060912] px-5 py-5 select-none sm:px-10 sm:py-7"
+      onPointerDown={() => {
+        soundManager.unlock();
+        soundManager.playIntro();
+      }}
     >
-      {/* ── Neon grid background ── */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0"
-        style={{
-          backgroundImage: `
-            linear-gradient(rgba(0,240,255,0.045) 1px, transparent 1px),
-            linear-gradient(90deg, rgba(0,240,255,0.045) 1px, transparent 1px)
-          `,
-          backgroundSize: "60px 60px",
-        }}
-      />
+      {/* ── Fondo ilustrado cyber-arena en SVG (luna llena, horizonte nocturno, rascacielos neón y X iluminada) ── */}
+      <svg
+        aria-hidden="true"
+        viewBox="0 0 1600 900"
+        preserveAspectRatio="xMidYMid slice"
+        className="pointer-events-none absolute inset-0 h-full w-full"
+      >
+        <defs>
+          <linearGradient id="skyGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#04060D" />
+            <stop offset="55%" stopColor="#0A1022" />
+            <stop offset="100%" stopColor="#070910" />
+          </linearGradient>
+          <radialGradient id="moonGlow" cx="50%" cy="32%" r="28%">
+            <stop offset="0%" stopColor="#E2E8F0" stopOpacity="0.95" />
+            <stop offset="30%" stopColor="#94A3B8" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#0A1022" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="cyanClash" cx="12%" cy="55%" r="55%">
+            <stop offset="0%" stopColor="#00F0FF" stopOpacity="0.34" />
+            <stop offset="55%" stopColor="#00F0FF" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="#00F0FF" stopOpacity="0" />
+          </radialGradient>
+          <radialGradient id="crimsonClash" cx="88%" cy="55%" r="55%">
+            <stop offset="0%" stopColor="#FF1E42" stopOpacity="0.34" />
+            <stop offset="55%" stopColor="#FF1E42" stopOpacity="0.08" />
+            <stop offset="100%" stopColor="#FF1E42" stopOpacity="0" />
+          </radialGradient>
+          <linearGradient id="floorGrid" x1="0" y1="680" x2="0" y2="900" gradientUnits="userSpaceOnUse">
+            <stop offset="0%" stopColor="#0A0E17" />
+            <stop offset="100%" stopColor="#04050A" />
+          </linearGradient>
+        </defs>
 
-      {/* ── Radial glow centre ── */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0"
-        style={{
-          background:
-            "radial-gradient(ellipse 70% 55% at 50% 50%, rgba(0,240,255,0.07) 0%, transparent 70%)",
-        }}
-      />
+        {/* Cielo nocturno */}
+        <rect width="1600" height="900" fill="url(#skyGrad)" />
 
-      {/* ── Scanline flicker ── */}
-      <div
-        aria-hidden
-        className="pointer-events-none absolute inset-0 animate-[scanlines_8s_linear_infinite]"
-        style={{
-          backgroundImage:
-            "repeating-linear-gradient(0deg,transparent,transparent 2px,rgba(0,0,0,0.18) 2px,rgba(0,0,0,0.18) 4px)",
-        }}
-      />
+        {/* Resplandores de choque lateral */}
+        <rect width="1600" height="900" fill="url(#cyanClash)" />
+        <rect width="1600" height="900" fill="url(#crimsonClash)" />
 
-      {/* ── Top labels ── */}
-      <div className="absolute left-0 right-0 top-0 flex items-start justify-between px-6 pt-5 sm:px-10 sm:pt-7">
-        <span
-          className="font-mono text-[10px] font-bold uppercase tracking-[0.35em] sm:text-xs"
-          style={{ color: "#00F0FF", textShadow: "0 0 10px #00F0FF88" }}
-        >
-          XELA PRESENTA
+        {/* Luna llena futurista */}
+        <circle cx="800" cy="285" r="240" fill="url(#moonGlow)" />
+        <circle cx="800" cy="285" r="102" fill="#E2E8F0" opacity="0.16" />
+        <circle cx="800" cy="285" r="88" fill="#F8FAFC" opacity="0.18" />
+
+        {/* Emblema X iluminado en el centro del fondo */}
+        <g opacity="0.26">
+          <path d="M620 140 L670 140 L980 560 L930 560 Z" fill="#00F0FF" />
+          <path d="M980 140 L930 140 L620 560 L670 560 Z" fill="#FF1E42" />
+        </g>
+
+        {/* Siluetas de rascacielos con luces neón */}
+        <g fill="#080C18">
+          <rect x="30" y="340" width="110" height="350" />
+          <rect x="160" y="260" width="130" height="430" />
+          <rect x="310" y="380" width="95" height="310" />
+          <rect x="430" y="300" width="120" height="390" />
+          <rect x="1050" y="310" width="120" height="380" />
+          <rect x="1195" y="370" width="95" height="320" />
+          <rect x="1310" y="250" width="135" height="440" />
+          <rect x="1465" y="330" width="110" height="360" />
+        </g>
+
+        {/* Ventanas y líneas neón en los edificios */}
+        <g opacity="0.65">
+          <rect x="55" y="370" width="4" height="190" fill="#00F0FF" />
+          <rect x="195" y="295" width="4" height="230" fill="#00F0FF" />
+          <rect x="260" y="320" width="18" height="4" fill="#00F0FF" />
+          <rect x="260" y="340" width="18" height="4" fill="#00F0FF" />
+          <rect x="465" y="330" width="3" height="180" fill="#00F0FF" />
+          <rect x="1125" y="335" width="3" height="180" fill="#FF1E42" />
+          <rect x="1340" y="285" width="18" height="4" fill="#FF1E42" />
+          <rect x="1340" y="305" width="18" height="4" fill="#FF1E42" />
+          <rect x="1405" y="285" width="4" height="240" fill="#FF1E42" />
+          <rect x="1510" y="360" width="4" height="190" fill="#FF1E42" />
+        </g>
+
+        {/* Horizonte y suelo cyber-arena */}
+        <rect x="0" y="685" width="1600" height="215" fill="url(#floorGrid)" />
+        <line x1="0" y1="685" x2="800" y2="685" stroke="#00F0FF" strokeWidth="2.5" opacity="0.6" />
+        <line x1="800" y1="685" x2="1600" y2="685" stroke="#FF1E42" strokeWidth="2.5" opacity="0.6" />
+        <g stroke="#1E293B" strokeWidth="1.5" opacity="0.6">
+          <line x1="800" y1="685" x2="800" y2="900" />
+          <line x1="650" y1="685" x2="430" y2="900" />
+          <line x1="500" y1="685" x2="120" y2="900" />
+          <line x1="950" y1="685" x2="1170" y2="900" />
+          <line x1="1100" y1="685" x2="1480" y2="900" />
+        </g>
+      </svg>
+
+      {/* ── Fila Superior: Arriba izq GameLogo + XELA PRESENTA | Arriba der COMBATE • DEMUESTRA • GANA ── */}
+      <header className="relative z-10 flex items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <GameLogo size="xs" showText={false} />
+          <span className="font-mono text-[10px] font-bold uppercase tracking-[0.28em] text-cyan-300 sm:text-xs">
+            XELA PRESENTA
+          </span>
+        </div>
+
+        <span className="text-right font-mono text-[10px] font-bold uppercase tracking-[0.22em] text-rose-400 sm:text-xs">
+          COMBATE • DEMUESTRA • GANA
         </span>
-        <span
-          className="font-mono text-[10px] font-bold uppercase tracking-[0.25em] sm:text-xs"
-          style={{ color: "#DC143C", textShadow: "0 0 10px #DC143C88" }}
-        >
-          COMBATE · DEMUESTRA · GANA
-        </span>
-      </div>
+      </header>
 
-      {/* ── Main content ── */}
-      <div className="relative flex flex-col items-center gap-3 px-6 text-center">
-        {/* Title */}
-        <h1
-          className="select-none font-mono text-5xl font-black uppercase tracking-[0.18em] sm:text-7xl lg:text-8xl"
-          style={{
-            color: "#00F0FF",
-            textShadow:
-              "0 0 20px #00F0FF, 0 0 60px #00F0FFaa, 0 0 120px #00F0FF55",
-            animation: "titlePulse 3s ease-in-out infinite",
-          }}
-        >
-          DUELO
-        </h1>
-        <h1
-          className="select-none font-mono text-5xl font-black uppercase tracking-[0.18em] sm:text-7xl lg:text-8xl"
-          style={{
-            color: "#DC143C",
-            textShadow:
-              "0 0 20px #DC143C, 0 0 60px #DC143Caa, 0 0 120px #DC143C55",
-            animation: "titlePulse 3s ease-in-out infinite 1.5s",
-          }}
-        >
-          EXTREMO
-        </h1>
-
-        {/* Subtitle */}
-        <p
-          className="mt-1 font-mono text-xs font-semibold uppercase tracking-[0.4em] sm:text-sm"
-          style={{ color: "#DC143Ccc" }}
-        >
-          Made by Xela
-        </p>
-
-        {/* Divider */}
+      {/* ── Centro: Logotipo principal grande DUELO EXTREMO con brillo neón ── */}
+      <div className="relative z-10 flex flex-col items-center justify-center text-center">
         <div
-          className="my-4 h-px w-48 sm:w-64"
+          className="rounded-3xl p-4 sm:p-6"
           style={{
-            background:
-              "linear-gradient(90deg, transparent, #00F0FF, transparent)",
+            filter:
+              "drop-shadow(0 0 24px rgba(0,240,255,0.28)) drop-shadow(0 0 28px rgba(255,30,66,0.25))",
           }}
-        />
-
-        {/* Progress bar */}
-        <div className="w-72 sm:w-96">
-          <div
-            className="relative h-1.5 w-full overflow-hidden rounded-full"
-            style={{ background: "rgba(0,240,255,0.12)" }}
-          >
-            <div
-              className="absolute left-0 top-0 h-full rounded-full transition-all duration-300 ease-out"
-              style={{
-                width: `${progress}%`,
-                background: "linear-gradient(90deg, #00F0FF, #DC143C)",
-                boxShadow: "0 0 12px #00F0FF88",
-              }}
-            />
-          </div>
-          <div className="mt-2 flex items-center justify-between font-mono text-[10px] sm:text-xs">
-            <span style={{ color: "#00F0FFaa" }}>{statusText}</span>
-            <span
-              style={{
-                color: "#00F0FF",
-                textShadow: "0 0 8px #00F0FF",
-              }}
-            >
-              {progress}%
-            </span>
-          </div>
+        >
+          <GameLogo
+            size="xl"
+            showTagline
+            className="flex-col gap-4 sm:flex-row sm:gap-5"
+          />
         </div>
       </div>
 
-      {/* ── Rotating tip ── */}
-      <div className="absolute bottom-10 left-0 right-0 flex flex-col items-center gap-2 px-6 sm:bottom-14">
-        <span
-          className="font-mono text-[9px] uppercase tracking-[0.3em] sm:text-[11px]"
-          style={{ color: "#DC143C99" }}
-        >
-          CONSEJO
-        </span>
-        <p
-          key={tipIndex}
-          className="max-w-sm text-center font-mono text-[11px] leading-relaxed sm:max-w-md sm:text-xs"
+      {/* ── Abajo: Barra de progreso biselada 0% - 100% con porcentaje y una sola línea de consejo ── */}
+      <footer className="relative z-10 mx-auto w-full max-w-xl space-y-2 pb-1">
+        <div className="flex items-center justify-end font-mono text-xs font-bold tracking-wider text-cyan-300">
+          <span>{progress}%</span>
+        </div>
+
+        <div
+          className="relative h-3 w-full overflow-hidden border border-white/20 bg-[#0A0E17]/90 p-[2px]"
           style={{
-            color: "#a0b0c0",
-            animation: "fadeIn 0.5s ease",
+            clipPath:
+              "polygon(10px 0, 100% 0, calc(100% - 10px) 100%, 0 100%)",
           }}
         >
-          {tip}
-        </p>
-      </div>
+          <div
+            className="h-full transition-all duration-300 ease-out"
+            style={{
+              width: `${progress}%`,
+              background:
+                "linear-gradient(90deg, #00F0FF 0%, #38BDF8 45%, #FF1E42 100%)",
+              boxShadow: "0 0 16px rgba(0, 240, 255, 0.7)",
+              clipPath:
+                "polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%)",
+            }}
+          />
+        </div>
 
-      {/* ── Keyframes injected via style tag ── */}
-      <style>{`
-        @keyframes titlePulse {
-          0%, 100% { opacity: 1; }
-          50%       { opacity: 0.75; }
-        }
-        @keyframes scanlines {
-          0%   { background-position: 0 0; }
-          100% { background-position: 0 60px; }
-        }
-        @keyframes fadeIn {
-          from { opacity: 0; transform: translateY(6px); }
-          to   { opacity: 1; transform: translateY(0); }
-        }
-      `}</style>
+        <p
+          key={tipIndex}
+          className="truncate text-center font-mono text-[11px] text-zinc-300 sm:text-xs"
+        >
+          {TIPS[tipIndex]}
+        </p>
+      </footer>
     </div>
   );
 }

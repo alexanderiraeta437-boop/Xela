@@ -16,20 +16,11 @@ import { CombatSystem } from "@/game/systems/CombatSystem";
 import { AISystem } from "@/game/systems/AISystem";
 import { MultiplayerSyncSystem } from "@/game/systems/MultiplayerSyncSystem";
 import { finishRoom, subscribeRoom } from "@/lib/rtdb";
-import {
-  cleanupBattleAudio,
-  playAttackSwing,
-  playDefeatSound,
-  playRoundBell,
-  playVictoryFanfare,
-  startBattleMusic,
-  stopBattleMusic,
-  stopDashboardMusic,
-  unlockBattleAudio,
-} from "@/lib/battleAudio";
+import { soundManager } from "@/game/SoundManager";
 
 /**
- * Escena principal de combate 2D side-view 1 vs 1 al mejor de 3 rounds (primero en ganar 2).
+ * Escena principal de combate 2D side-view 1 vs 1 al mejor de 3 rondas:
+ * gana el primero en llegar a 2 victorias (2-0 termina directo; Ronda 3 solo si empatan 1-1).
  */
 export class FightScene extends Phaser.Scene {
   private runtimeConfig!: MatchRuntimeConfig;
@@ -186,8 +177,12 @@ export class FightScene extends Phaser.Scene {
       );
     }
 
+    const handleUnlock = () => soundManager.unlock();
+    this.input.on("pointerdown", handleUnlock);
+    this.input.keyboard?.on("keydown", handleUnlock);
+
     this.events.once(Phaser.Scenes.Events.SHUTDOWN, () => {
-      cleanupBattleAudio();
+      soundManager.stopBattleBgm();
       this.mpSync?.destroy();
       if (this.unsubscribeRoomSync) {
         this.unsubscribeRoomSync();
@@ -196,16 +191,14 @@ export class FightScene extends Phaser.Scene {
     });
 
     this.events.once(Phaser.Scenes.Events.DESTROY, () => {
-      cleanupBattleAudio();
+      soundManager.stopBattleBgm();
     });
 
-    this.input.on("pointerdown", unlockBattleAudio);
-    this.input.keyboard?.on("keydown", unlockBattleAudio);
-
-    stopDashboardMusic();
-    unlockBattleAudio();
-    playRoundBell();
-    startBattleMusic();
+    // Audio real .mp3 al iniciar la pelea y Ronda 1
+    soundManager.stopLobbyBgm();
+    soundManager.unlock();
+    soundManager.playBell();
+    soundManager.startBattleBgm();
 
     this.showCanvasAnnouncement("ROUND 1", "¡PELEA!", "#00F0FF", 850);
     this.syncHud();
@@ -265,31 +258,34 @@ export class FightScene extends Phaser.Scene {
   }
 
   private drawArenaBackground(): void {
-    this.cameras.main.setBackgroundColor("#06060B");
+    this.cameras.main.setBackgroundColor("#060912");
 
-    this.add.rectangle(ARENA_WIDTH / 2, 160, ARENA_WIDTH, 320, 0x090a12);
-    this.add.rectangle(ARENA_WIDTH / 2, 380, ARENA_WIDTH, 160, 0x0d101d);
+    // Cielo nocturno y resplandores cian/carmesí
+    this.add.rectangle(ARENA_WIDTH / 2, 160, ARENA_WIDTH, 320, 0x070b14);
+    this.add.rectangle(ARENA_WIDTH / 2, 380, ARENA_WIDTH, 160, 0x0b101d);
+    this.add.circle(150, 240, 210, 0x00f0ff, 0.05);
+    this.add.circle(ARENA_WIDTH - 150, 240, 210, 0xff1e42, 0.05);
 
     const buildings = [
-      { x: 75, w: 80, h: 210 },
-      { x: 185, w: 96, h: 265 },
-      { x: 315, w: 70, h: 185 },
-      { x: 465, w: 110, h: 240 },
-      { x: 645, w: 88, h: 205 },
-      { x: 775, w: 105, h: 270 },
-      { x: 895, w: 76, h: 215 },
+      { x: 75, w: 80, h: 210, c: 0x00f0ff },
+      { x: 185, w: 96, h: 265, c: 0x00f0ff },
+      { x: 315, w: 70, h: 185, c: 0x38bdf8 },
+      { x: 465, w: 110, h: 240, c: 0x64748b },
+      { x: 645, w: 88, h: 205, c: 0xfb7185 },
+      { x: 775, w: 105, h: 270, c: 0xff1e42 },
+      { x: 895, w: 76, h: 215, c: 0xff1e42 },
     ];
     for (const b of buildings) {
       this.add
-        .rectangle(b.x, GROUND_Y - b.h / 2, b.w, b.h, 0x0a0c15)
-        .setStrokeStyle(1, 0x1c2235, 0.7);
+        .rectangle(b.x, GROUND_Y - b.h / 2, b.w, b.h, 0x090d18)
+        .setStrokeStyle(1, b.c, 0.28);
     }
 
     if (this.textures.exists("xela-logo")) {
       this.add
-        .image(ARENA_WIDTH / 2, GROUND_Y - 125, "xela-logo")
-        .setScale(1.35)
-        .setAlpha(0.05);
+        .image(ARENA_WIDTH / 2, GROUND_Y - 145, "xela-logo")
+        .setScale(0.95)
+        .setAlpha(0.14);
     }
 
     this.add.rectangle(
@@ -297,10 +293,13 @@ export class FightScene extends Phaser.Scene {
       GROUND_Y + (ARENA_HEIGHT - GROUND_Y) / 2,
       ARENA_WIDTH,
       ARENA_HEIGHT - GROUND_Y,
-      0x07080d
+      0x060810
     );
     this.add
-      .line(0, 0, 0, GROUND_Y, ARENA_WIDTH, GROUND_Y, 0x00f0ff, 0.45)
+      .line(0, 0, 0, GROUND_Y, ARENA_WIDTH / 2, GROUND_Y, 0x00f0ff, 0.55)
+      .setOrigin(0, 0);
+    this.add
+      .line(0, 0, ARENA_WIDTH / 2, GROUND_Y, ARENA_WIDTH, GROUND_Y, 0xff1e42, 0.55)
       .setOrigin(0, 0);
 
     for (let i = 1; i < 8; i++) {
@@ -360,7 +359,8 @@ export class FightScene extends Phaser.Scene {
 
     this.localFighter.energy = Math.min(
       100,
-      this.localFighter.energy + dtSec * 3.5 * this.localFighter.getEnergyGainMultiplier()
+      this.localFighter.energy +
+        dtSec * 3.5 * this.localFighter.getEnergyGainMultiplier()
     );
     this.opponentFighter.energy = Math.min(
       100,
@@ -378,6 +378,7 @@ export class FightScene extends Phaser.Scene {
         this.currentRound
       );
       if (triggeredSpecial) {
+        soundManager.playKoVoice();
         this.combatSystem.spawnSpecialVisual(this.opponentFighter);
       }
       this.opponentFighter.actionElapsed += delta;
@@ -491,6 +492,7 @@ export class FightScene extends Phaser.Scene {
     if (specialJust && f.energy >= SPECIAL_ENERGY_COST) {
       f.energy -= SPECIAL_ENERGY_COST;
       f.setAction("special");
+      soundManager.playKoVoice();
       this.combatSystem.spawnSpecialVisual(f);
       return;
     }
@@ -498,14 +500,14 @@ export class FightScene extends Phaser.Scene {
     if (heavyJust) {
       f.setAction("heavy");
       f.vx = f.facing * 90;
-      playAttackSwing(true);
+      this.combatSystem.spawnStrikeTrail(f, "heavy");
       return;
     }
 
     if (lightJust) {
       f.setAction("light");
       f.vx = f.facing * 50;
-      playAttackSwing(false);
+      this.combatSystem.spawnStrikeTrail(f, "light");
       return;
     }
 
@@ -553,6 +555,7 @@ export class FightScene extends Phaser.Scene {
     if (decision.attack === "special" && ai.energy >= SPECIAL_ENERGY_COST) {
       ai.energy -= SPECIAL_ENERGY_COST;
       ai.setAction("special");
+      soundManager.playKoVoice();
       this.combatSystem.spawnSpecialVisual(ai);
       return;
     }
@@ -560,14 +563,14 @@ export class FightScene extends Phaser.Scene {
     if (decision.attack === "heavy") {
       ai.setAction("heavy");
       ai.vx = ai.facing * 80;
-      playAttackSwing(true);
+      this.combatSystem.spawnStrikeTrail(ai, "heavy");
       return;
     }
 
     if (decision.attack === "light") {
       ai.setAction("light");
       ai.vx = ai.facing * 45;
-      playAttackSwing(false);
+      this.combatSystem.spawnStrikeTrail(ai, "light");
       return;
     }
 
@@ -625,10 +628,10 @@ export class FightScene extends Phaser.Scene {
   }
 
   private resolveBodyOverlap(): void {
-    const minDist = 42;
+    const minDist = 48;
     const dx = this.opponentFighter.x - this.localFighter.x;
     const dy = Math.abs(this.opponentFighter.y - this.localFighter.y);
-    if (Math.abs(dx) < minDist && dy < 70) {
+    if (Math.abs(dx) < minDist && dy < 90) {
       const push = (minDist - Math.abs(dx)) * 0.5;
       const sign = dx >= 0 ? 1 : -1;
       this.localFighter.x -= sign * push;
@@ -648,12 +651,17 @@ export class FightScene extends Phaser.Scene {
   }
 
   /**
-   * Resuelve el fin de un round: si un jugador alcanza 2 rounds ganados termina el combate;
-   * si van 1-0 o 1-1 prepara el siguiente round (o Round 3 Desempate) sin salir de la escena.
+   * Resuelve el fin de una ronda al mejor de 3:
+   * - Si alguien llega a 2 victorias (2-0 o 2-1) concluye el combate directo.
+   * - Solo se juega Ronda 3 si empatan 1-1.
    */
   private resolveRound(localWonRound: boolean, reason: string): void {
     if (this.roundTransitioning || this.matchEnded) return;
     this.roundTransitioning = true;
+
+    // ko_voice.mp3 suena al derrotar al oponente en una ronda
+    soundManager.playKoVoice();
+    this.cameras.main.shake(220, 0.01);
 
     if (localWonRound) {
       this.localRoundsWon += 1;
@@ -669,18 +677,16 @@ export class FightScene extends Phaser.Scene {
     this.showCanvasAnnouncement(
       reason,
       roundWinnerLabel,
-      localWonRound ? "#00F0FF" : "#FB7185",
+      localWonRound ? "#00F0FF" : "#FF1E42",
       1150
     );
     this.syncHud(`${reason} • ${roundWinnerLabel}`);
 
-    // Si alguien llegó a 2 rounds ganados, finaliza la partida completa
     if (this.localRoundsWon >= 2 || this.opponentRoundsWon >= 2) {
       this.concludeMatch(this.localRoundsWon >= 2, reason);
       return;
     }
 
-    // Preparar siguiente round (Round 2 o Round 3 Desempate si van 1-1)
     const nextRound = this.currentRound + 1;
     const isTiebreaker =
       this.localRoundsWon === 1 && this.opponentRoundsWon === 1;
@@ -695,9 +701,7 @@ export class FightScene extends Phaser.Scene {
       this.localFighter.resetForRound(this.localStartX, this.isGuest ? -1 : 1);
       this.opponentFighter.resetForRound(this.oppStartX, this.isGuest ? 1 : -1);
 
-      const bannerTitle = isTiebreaker
-        ? `ROUND ${nextRound}`
-        : `ROUND ${nextRound}`;
+      const bannerTitle = `ROUND ${nextRound}`;
       const bannerSub = isTiebreaker ? "¡DESEMPATE 1-1!" : "PREPARADOS";
       const bannerColor = isTiebreaker ? "#FACC15" : "#FFFFFF";
 
@@ -708,7 +712,7 @@ export class FightScene extends Phaser.Scene {
 
       this.time.delayedCall(900, () => {
         if (this.matchEnded) return;
-        playRoundBell();
+        soundManager.playBell();
         this.showCanvasAnnouncement(
           "¡PELEA!",
           isTiebreaker ? "ROUND FINAL" : null,
@@ -724,14 +728,12 @@ export class FightScene extends Phaser.Scene {
   private concludeMatch(won: boolean, banner: string): void {
     if (this.matchEnded) return;
     this.matchEnded = true;
-    stopBattleMusic();
+    soundManager.stopBattleBgm();
 
     if (!won) {
       this.localFighter.setAction("ko");
-      playDefeatSound();
     } else {
       this.opponentFighter.setAction("ko");
-      playVictoryFanfare();
     }
 
     this.syncHud(banner);
