@@ -20,6 +20,9 @@ export const metadata: Metadata = {
     "juegos web gratis",
     "Xela",
   ],
+  verification: {
+    google: "e12f049cc7e34e29",
+  },
   openGraph: {
     title: "Duelo Extremo | Juego de Peleas 1v1 Arcade Online y APK Android",
     description:
@@ -64,6 +67,7 @@ export const viewport: Viewport = {
   themeColor: "#050507",
   width: "device-width",
   initialScale: 1,
+  viewportFit: "cover",
 };
 
 const jsonLd = {
