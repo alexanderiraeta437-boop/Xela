@@ -234,6 +234,31 @@ export function subscribeOpponentCombat(
 }
 
 /**
+ * Sincroniza el resultado autorizado de una ronda en Realtime Database.
+ */
+export async function syncRoomRoundResult(
+  roomCode: string,
+  round: number,
+  winnerRole: "host" | "guest",
+  reason: string,
+  hostWins: number,
+  guestWins: number
+): Promise<void> {
+  const resultRef = ref(
+    rtdb,
+    `rooms/${normalizeRoomCode(roomCode)}/combat/roundResult`
+  );
+  await set(resultRef, {
+    round,
+    winnerRole,
+    reason,
+    hostWins,
+    guestWins,
+    updatedAt: Date.now(),
+  });
+}
+
+/**
  * Marca el combate de la sala como finalizado.
  */
 export async function finishRoom(

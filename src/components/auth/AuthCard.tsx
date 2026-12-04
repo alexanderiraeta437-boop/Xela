@@ -19,12 +19,12 @@ export function AuthCard({
   footer,
 }: AuthCardProps) {
   return (
-    <div className="flex min-h-screen flex-col items-center justify-center bg-[#050507] bg-xela-grid px-4 py-10">
-      <Link href="/" className="mb-8">
+    <div className="flex min-h-[100dvh] flex-col items-center justify-center bg-[#050507] bg-xela-grid px-4 py-3">
+      <Link href="/" className="mb-4 shrink-0 sm:mb-6">
         <Logo size="md" />
       </Link>
 
-      <Card className="w-full max-w-md border-white/10 bg-[#0B0B10]/95">
+      <Card className="w-full max-w-md max-h-[90dvh] overflow-y-auto py-3 border-white/10 bg-[#0B0B10]/95">
         <CardHeader className="space-y-2 text-center">
           <CardTitle className="text-2xl">{title}</CardTitle>
           <CardDescription>{description}</CardDescription>

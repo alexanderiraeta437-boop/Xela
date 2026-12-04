@@ -30,6 +30,7 @@ export interface VirtualControlsState {
 interface GameState {
   mode: FightMode;
   difficulty: AIDifficulty;
+  isPractice: boolean;
   roomCode: string | null;
   role: "host" | "guest" | null;
   playerFighterId: string;
@@ -42,6 +43,7 @@ interface GameState {
   setMatchConfig: (config: {
     mode: FightMode;
     difficulty?: AIDifficulty;
+    isPractice?: boolean;
     roomCode?: string | null;
     role?: "host" | "guest" | null;
     playerFighterId: string;
@@ -87,6 +89,7 @@ const DEFAULT_CONTROLS: VirtualControlsState = {
 export const useGameStore = create<GameState>((set) => ({
   mode: "ai",
   difficulty: "medium",
+  isPractice: false,
   roomCode: null,
   role: null,
   playerFighterId: "kai",
@@ -100,6 +103,7 @@ export const useGameStore = create<GameState>((set) => ({
     set({
       mode: config.mode,
       difficulty: config.difficulty ?? "medium",
+      isPractice: config.isPractice ?? false,
       roomCode: config.roomCode ?? null,
       role: config.role ?? null,
       playerFighterId: config.playerFighterId,

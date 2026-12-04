@@ -8,6 +8,8 @@ import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
+import { FighterPreview } from "@/components/fighters/FighterPreview";
+import { getEquippedSkinForFighter } from "@/lib/skins";
 import { cn } from "@/lib/utils";
 
 interface FighterCardProps {
@@ -46,13 +48,12 @@ export function FighterCard({
         <div className="flex items-start justify-between gap-3">
           <div className="flex items-center gap-3.5">
             <div className="relative h-20 w-20 shrink-0 overflow-hidden rounded-xl border border-white/10 bg-black/80 p-1.5">
-              <img
-                src={`/characters/${fighter.id}.svg`}
+              <FighterPreview
+                fighterId={fighter.id}
+                skin={getEquippedSkinForFighter(fighter.id)}
                 alt={fighter.name}
-                className={cn(
-                  "h-full w-full object-contain",
-                  !unlocked && "grayscale opacity-60"
-                )}
+                grayscale={!unlocked}
+                className="h-full w-full"
               />
               {!unlocked && (
                 <div className="absolute inset-0 flex items-center justify-center bg-black/55">

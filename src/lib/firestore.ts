@@ -4,10 +4,13 @@ import {
   setDoc,
   collection,
   query,
+  where,
   orderBy,
   limit,
   getDocs,
   serverTimestamp,
+  increment,
+  arrayUnion,
 } from "firebase/firestore";
 import type { User } from "firebase/auth";
 import { db } from "./firebase";
@@ -34,19 +37,57 @@ import type {
   AIDifficulty,
   AppUpdateConfig,
   FightMode,
+  FighterUpgradeStat,
+  GlobalAnnouncement,
+  PlayerGift,
   UserProfile,
 } from "@/types";
+import {
+  getFighterUpgradeLevels,
+  getLocalFighterUpgrades,
+  getNextUpgradeCost,
+  saveLocalFighterUpgrades,
+} from "@/lib/upgrades";
+import {
+  getWinterDateKey,
+  setRemoteForceWinterEvent,
+} from "@/lib/winterEvent";
+import {
+  FIGHTER_SKINS,
+  getLocalEquippedSkins,
+  getLocalUnlockedSkins,
+  saveLocalEquippedSkins,
+  saveLocalUnlockedSkins,
+} from "@/lib/skins";
+import {
+  calculateWinterRunnerRankPoints,
+  getNextGiftUnlockCost,
+  getWinterRunnerProgress,
+  MAX_DAILY_WINTER_RUNS,
+  MAX_GIFTS_PER_RUN,
+  rollWinterBoxReward,
+  saveLocalWinterRunnerProgress,
+  type WinterBoxRewardResult,
+} from "@/lib/winterRunnerRewards";
 
 const USERS_COLLECTION = "users";
 const CACHE_PREFIX = "xela_cached_profile_";
 const PENDING_SYNC_PREFIX = "xela_pending_sync_";
+const OFFLINE_DELTA_PREFIX = "xela_offline_delta_";
+const CLAIMED_GIFTS_STORAGE_KEY = "xela_claimed_gifts";
+const WINTER_TREE_STORAGE_KEY = "xela_winter_tree_claimed";
+const NEW_YEAR_2027_STORAGE_KEY = "xela_newyear_2027_claimed";
+
+interface OfflineProgressDelta {
+  coins: number;
+  wins: number;
+  losses: number;
+  rankingPoints: number;
+}
 
 export const DAILY_STREAK_MIN_MS = 24 * 60 * 60 * 1000;
 export const DAILY_STREAK_MAX_MS = 48 * 60 * 60 * 1000;
 
-/**
- * Guarda una copia del perfil del usuario en localStorage (`xela_cached_session` y respaldo por uid).
- */
 export function saveCachedUserProfile(profile: UserProfile): void {
   if (typeof window === "undefined") return;
   const normalized = normalizeUserProfile(profile);
@@ -61,9 +102,6 @@ export function saveCachedUserProfile(profile: UserProfile): void {
   }
 }
 
-/**
- * Lee el perfil guardado localmente en el dispositivo.
- */
 export function getCachedUserProfile(uid: string): UserProfile | null {
   if (typeof window === "undefined") return null;
   try {
@@ -82,9 +120,6 @@ export function getCachedUserProfile(uid: string): UserProfile | null {
   }
 }
 
-/**
- * Marca que hay cambios locales pendientes de subir a Firestore cuando vuelva la conexión.
- */
 function markPendingSync(uid: string, pending: boolean): void {
   if (typeof window === "undefined") return;
   if (pending) {
@@ -99,19 +134,71 @@ function hasPendingSync(uid: string): boolean {
   return localStorage.getItem(`${PENDING_SYNC_PREFIX}${uid}`) === "true";
 }
 
-/**
- * Persiste cambios en caché local inmediatamente e intenta subir a Firestore
- * (encolando si no hay conexión).
- */
+function getOfflineDelta(uid: string): OfflineProgressDelta {
+  if (typeof window === "undefined") {
+    return { coins: 0, wins: 0, losses: 0, rankingPoints: 0 };
+  }
+  try {
+    const raw = localStorage.getItem(`${OFFLINE_DELTA_PREFIX}${uid}`);
+    if (!raw) return { coins: 0, wins: 0, losses: 0, rankingPoints: 0 };
+    const parsed = JSON.parse(raw) as Partial<OfflineProgressDelta>;
+    return {
+      coins: Number(parsed.coins) || 0,
+      wins: Number(parsed.wins) || 0,
+      losses: Number(parsed.losses) || 0,
+      rankingPoints: Number(parsed.rankingPoints) || 0,
+    };
+  } catch {
+    return { coins: 0, wins: 0, losses: 0, rankingPoints: 0 };
+  }
+}
+
+function addOfflineDelta(
+  uid: string,
+  delta: Partial<OfflineProgressDelta>
+): void {
+  if (typeof window === "undefined") return;
+  const current = getOfflineDelta(uid);
+  const next: OfflineProgressDelta = {
+    coins: current.coins + (delta.coins ?? 0),
+    wins: current.wins + (delta.wins ?? 0),
+    losses: current.losses + (delta.losses ?? 0),
+    rankingPoints: current.rankingPoints + (delta.rankingPoints ?? 0),
+  };
+  try {
+    localStorage.setItem(`${OFFLINE_DELTA_PREFIX}${uid}`, JSON.stringify(next));
+  } catch (err) {
+    console.warn("No se pudo guardar delta offline en localStorage:", err);
+  }
+}
+
+function clearOfflineDelta(uid: string): void {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem(`${OFFLINE_DELTA_PREFIX}${uid}`);
+}
+
+function hasOfflineDelta(delta: OfflineProgressDelta): boolean {
+  return (
+    delta.coins !== 0 ||
+    delta.wins !== 0 ||
+    delta.losses !== 0 ||
+    delta.rankingPoints !== 0
+  );
+}
+
 async function persistProfileChanges(
   updatedProfile: UserProfile,
-  firestoreFields: Record<string, unknown>
+  firestoreFields: Record<string, unknown>,
+  offlineDelta?: Partial<OfflineProgressDelta>
 ): Promise<UserProfile> {
   const normalized = normalizeUserProfile(updatedProfile);
   saveCachedUserProfile(normalized);
 
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     markPendingSync(normalized.uid, true);
+    if (offlineDelta) {
+      addOfflineDelta(normalized.uid, offlineDelta);
+    }
     return normalized;
   }
 
@@ -123,22 +210,24 @@ async function persistProfileChanges(
   } catch (err) {
     console.warn("Sin conexión al guardar en Firestore, encolado localmente:", err);
     markPendingSync(normalized.uid, true);
+    if (offlineDelta) {
+      addOfflineDelta(normalized.uid, offlineDelta);
+    }
   }
 
   return normalized;
 }
 
-/**
- * Sube a Firestore el progreso acumulado mientras el usuario jugó sin internet.
- */
 export async function syncPendingOfflineProgress(
   uid: string
 ): Promise<UserProfile | null> {
   if (typeof navigator !== "undefined" && !navigator.onLine) return null;
-  if (!hasPendingSync(uid)) return null;
+  const offlineDelta = getOfflineDelta(uid);
+  if (!hasPendingSync(uid) && !hasOfflineDelta(offlineDelta)) return null;
 
   const localProfile = getCachedUserProfile(uid);
   if (!localProfile) {
+    clearOfflineDelta(uid);
     markPendingSync(uid, false);
     return null;
   }
@@ -154,10 +243,18 @@ export async function syncPendingOfflineProgress(
       uid,
     });
 
-    const mergedWins = Math.max(remote.wins, localProfile.wins);
-    const mergedLosses = Math.max(remote.losses, localProfile.losses);
-    const mergedPoints = localProfile.rankingPoints;
-    const mergedLevel = Math.max(remote.level, localProfile.level);
+    const mergedWins = Math.max(0, remote.wins + offlineDelta.wins);
+    const mergedLosses = Math.max(0, remote.losses + offlineDelta.losses);
+    const mergedCoins = Math.max(0, remote.coins + offlineDelta.coins);
+    const mergedPoints = Math.max(
+      0,
+      remote.rankingPoints + offlineDelta.rankingPoints
+    );
+    const mergedLevel = Math.max(
+      remote.level,
+      localProfile.level,
+      Math.floor(mergedWins / 3) + 1
+    );
     const mergedStreak = localProfile.winStreak;
     const mergedFighters = Array.from(
       new Set([
@@ -180,6 +277,14 @@ export async function syncPendingOfflineProgress(
         ...(localProfile.unlockedAvatars ?? []),
       ])
     );
+    const mergedUnlockedSkins = Array.from(
+      new Set([
+        ...(remote.unlockedSkins ?? []),
+        ...(localProfile.unlockedSkins ?? []),
+        ...getLocalUnlockedSkins(),
+      ])
+    );
+    saveLocalUnlockedSkins(mergedUnlockedSkins);
 
     const localClaimTs = localProfile.lastClaimTimestamp ?? 0;
     const remoteClaimTs = remote.lastClaimTimestamp ?? 0;
@@ -197,19 +302,14 @@ export async function syncPendingOfflineProgress(
       ? localProfile.streak
       : remote.streak;
 
-    const payload = {
+    const payload: Record<string, unknown> = {
       displayName: localProfile.displayName,
       avatarId: mergedUnlockedAvatars.includes(localProfile.avatarId)
         ? localProfile.avatarId
         : DEFAULT_FREE_AVATAR_ID,
       level: mergedLevel,
-      wins: mergedWins,
-      losses: mergedLosses,
       winStreak: mergedStreak,
-      rankingPoints: mergedPoints,
-      points: mergedPoints,
       unlockedFighters: mergedFighters,
-      coins: localProfile.coins,
       loginStreak: mergedLoginStreak,
       streak: mergedLoginStreak,
       lastClaimDate: mergedLastClaimDate,
@@ -218,30 +318,63 @@ export async function syncPendingOfflineProgress(
       inventory: mergedOwnedArtifacts,
       equippedArtifacts: localProfile.equippedArtifacts,
       unlockedAvatars: mergedUnlockedAvatars,
+      unlockedSkins: mergedUnlockedSkins,
       legalAccepted: remote.legalAccepted || localProfile.legalAccepted,
       lastLogin: serverTimestamp(),
     };
+
+    if (offlineDelta.wins !== 0) {
+      payload.wins = increment(offlineDelta.wins);
+    }
+    if (offlineDelta.losses !== 0) {
+      payload.losses = increment(offlineDelta.losses);
+    }
+    if (offlineDelta.coins !== 0) {
+      payload.coins = increment(offlineDelta.coins);
+    }
+    if (offlineDelta.rankingPoints !== 0) {
+      payload.rankingPoints = increment(offlineDelta.rankingPoints);
+      payload.points = increment(offlineDelta.rankingPoints);
+    }
 
     await setDoc(ref, payload, { merge: true });
 
     const mergedProfile = normalizeUserProfile({
       ...remote,
-      ...payload,
+      displayName: localProfile.displayName,
+      avatarId: payload.avatarId as string,
+      level: mergedLevel,
+      wins: mergedWins,
+      losses: mergedLosses,
+      winStreak: mergedStreak,
+      rankingPoints: mergedPoints,
+      points: mergedPoints,
+      unlockedFighters: mergedFighters,
+      coins: mergedCoins,
+      loginStreak: mergedLoginStreak,
+      streak: mergedLoginStreak,
+      lastClaimDate: mergedLastClaimDate,
+      lastClaimTimestamp: mergedLastClaim,
+      ownedArtifacts: mergedOwnedArtifacts,
+      inventory: mergedOwnedArtifacts,
+      equippedArtifacts: localProfile.equippedArtifacts,
+      unlockedAvatars: mergedUnlockedAvatars,
+      unlockedSkins: mergedUnlockedSkins,
+      legalAccepted: remote.legalAccepted || localProfile.legalAccepted,
       lastLogin: Date.now(),
     });
 
     saveCachedUserProfile(mergedProfile);
+    clearOfflineDelta(uid);
     markPendingSync(uid, false);
     return mergedProfile;
   }
 
+  clearOfflineDelta(uid);
   markPendingSync(uid, false);
   return localProfile;
 }
 
-/**
- * Obtiene el perfil de un usuario desde Firestore (con respaldo local si no hay internet).
- */
 export async function getUserProfile(uid: string): Promise<UserProfile | null> {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     return getCachedUserProfile(uid);
@@ -264,10 +397,6 @@ export async function getUserProfile(uid: string): Promise<UserProfile | null> {
   }
 }
 
-/**
- * Garantiza que exista el documento `users/{uid}` en Firestore, realiza migración segura
- * con `{ merge: true }` y operadores `??`, y actualiza `lastLogin`.
- */
 export async function ensureUserProfile(
   user: User,
   overrideDisplayName?: string
@@ -288,7 +417,6 @@ export async function ensureUserProfile(
       uid: user.uid,
     });
 
-    // Migración segura sin borrar monedas, nivel, victorias ni inventario previos
     await setDoc(
       ref,
       {
@@ -304,6 +432,7 @@ export async function ensureUserProfile(
         ownedArtifacts: docData.ownedArtifacts ?? docData.inventory ?? [],
         equippedArtifacts: docData.equippedArtifacts ?? {},
         unlockedAvatars: docData.unlockedAvatars ?? normalized.unlockedAvatars ?? [DEFAULT_FREE_AVATAR_ID],
+        unlockedSkins: docData.unlockedSkins ?? normalized.unlockedSkins ?? [],
         streak: docData.streak ?? docData.loginStreak ?? 0,
         loginStreak: docData.loginStreak ?? docData.streak ?? 0,
         lastClaimDate: docData.lastClaimDate ?? normalized.lastClaimDate ?? "",
@@ -344,6 +473,7 @@ export async function ensureUserProfile(
     inventory: [] as string[],
     equippedArtifacts: {} as Record<string, string[]>,
     unlockedAvatars: [DEFAULT_FREE_AVATAR_ID],
+    unlockedSkins: [] as string[],
     legalAccepted:
       typeof window !== "undefined" &&
       localStorage.getItem(LEGAL_ACCEPTED_KEY) === "true",
@@ -361,9 +491,6 @@ export async function ensureUserProfile(
   return created;
 }
 
-/**
- * Actualiza nombre visible y avatar predefinido del perfil (online y offline).
- */
 export async function updateUserProfileData(
   uid: string,
   data: { displayName: string; avatarId: string }
@@ -391,9 +518,6 @@ export async function updateUserProfileData(
   });
 }
 
-/**
- * Calcula los puntos ganados o perdidos según modo, dificultad y racha.
- */
 export function calculatePointsDelta(
   won: boolean,
   mode: FightMode,
@@ -416,9 +540,6 @@ export function calculatePointsDelta(
   return mode === "multiplayer" ? -15 : -8;
 }
 
-/**
- * Economía exigente: calcula Xela Coins otorgadas al terminar una batalla completa (2 rounds).
- */
 export function calculateBattleCoins(
   won: boolean,
   mode: FightMode,
@@ -431,10 +552,6 @@ export function calculateBattleCoins(
   return 20;
 }
 
-/**
- * Registra el resultado de un combate, actualiza ranking, monedas y desbloquea luchadores.
- * Funciona tanto online como offline (encolando la subida para cuando vuelva internet).
- */
 export async function recordMatchResult(params: {
   uid: string;
   won: boolean;
@@ -502,24 +619,29 @@ export async function recordMatchResult(params: {
     unlockedFighters: nextUnlocked,
   };
 
-  const persisted = await persistProfileChanges(updatedProfile, {
-    level: nextLevel,
-    wins: nextWins,
-    losses: nextLosses,
-    winStreak: nextStreak,
-    rankingPoints: nextPoints,
-    points: nextPoints,
-    coins: nextCoins,
-    unlockedFighters: nextUnlocked,
-  });
+  const persisted = await persistProfileChanges(
+    updatedProfile,
+    {
+      level: nextLevel,
+      wins: nextWins,
+      losses: nextLosses,
+      winStreak: nextStreak,
+      rankingPoints: nextPoints,
+      points: nextPoints,
+      coins: nextCoins,
+      unlockedFighters: nextUnlocked,
+    },
+    {
+      coins: coinsEarned,
+      wins: won ? 1 : 0,
+      losses: won ? 0 : 1,
+      rankingPoints: pointsDelta,
+    }
+  );
 
   return { updatedProfile: persisted, pointsDelta, coinsEarned, newlyUnlocked };
 }
 
-/**
- * Calcula estado de disponibilidad de la recompensa diaria con reinicio exacto a medianoche (12:00 AM / 00:00 hora local),
- * comparando la fecha calendario actual (YYYY-MM-DD) contra `lastClaimDate`.
- */
 export function getDailyStreakStatus(
   profile: UserProfile | null,
   nowMs = Date.now()
@@ -588,9 +710,6 @@ export function getDailyStreakStatus(
   };
 }
 
-/**
- * Reclama la recompensa diaria (reinicio exacto a las 12:00 AM / 00:00 hora local).
- */
 export async function claimDailyStreakReward(uid: string): Promise<{
   updatedProfile: UserProfile;
   rewardCoins: number;
@@ -624,13 +743,17 @@ export async function claimDailyStreakReward(uid: string): Promise<{
     lastClaimTimestamp: now,
   };
 
-  const persisted = await persistProfileChanges(updatedProfile, {
-    coins: nextCoins,
-    loginStreak: newStreak,
-    streak: newStreak,
-    lastClaimDate: status.todayDate,
-    lastClaimTimestamp: now,
-  });
+  const persisted = await persistProfileChanges(
+    updatedProfile,
+    {
+      coins: nextCoins,
+      loginStreak: newStreak,
+      streak: newStreak,
+      lastClaimDate: status.todayDate,
+      lastClaimTimestamp: now,
+    },
+    { coins: rewardCoins }
+  );
 
   return {
     updatedProfile: persisted,
@@ -639,9 +762,6 @@ export async function claimDailyStreakReward(uid: string): Promise<{
   };
 }
 
-/**
- * Compra un artefacto exclusivo y lo equipa automáticamente en su luchador.
- */
 export async function purchaseArtifact(
   uid: string,
   artifactId: string
@@ -688,17 +808,18 @@ export async function purchaseArtifact(
     equippedArtifacts: nextEquipped,
   };
 
-  return persistProfileChanges(updatedProfile, {
-    coins: nextCoins,
-    ownedArtifacts: nextOwned,
-    inventory: nextOwned,
-    equippedArtifacts: nextEquipped,
-  });
+  return persistProfileChanges(
+    updatedProfile,
+    {
+      coins: nextCoins,
+      ownedArtifacts: nextOwned,
+      inventory: nextOwned,
+      equippedArtifacts: nextEquipped,
+    },
+    { coins: -artifact.price }
+  );
 }
 
-/**
- * Equipa o desequipa un artefacto ya comprado para su luchador exclusivo.
- */
 export async function toggleEquipArtifact(
   uid: string,
   artifactId: string
@@ -746,9 +867,6 @@ export async function toggleEquipArtifact(
   });
 }
 
-/**
- * Desbloquea un avatar de perfil pagando con Xela Coins (online y offline).
- */
 export async function purchaseAvatar(
   uid: string,
   avatarId: string
@@ -787,16 +905,156 @@ export async function purchaseAvatar(
     avatarId,
   };
 
-  return persistProfileChanges(updatedProfile, {
+  return persistProfileChanges(
+    updatedProfile,
+    {
+      coins: nextCoins,
+      unlockedAvatars: nextUnlockedAvatars,
+      avatarId,
+    },
+    { coins: -avatar.price }
+  );
+}
+
+export async function upgradeFighterStat(
+  uid: string,
+  fighterId: string,
+  stat: FighterUpgradeStat
+): Promise<UserProfile> {
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  const currentLevels = getFighterUpgradeLevels(fighterId, current);
+  const currentLevel = currentLevels[stat];
+  const cost = getNextUpgradeCost(currentLevel);
+
+  if (cost === null) {
+    throw new Error("Esta estadística ya está al nivel máximo (5).");
+  }
+
+  if (current.coins < cost) {
+    throw new Error(`Necesitas ${cost} Xela Coins para mejorar esta estadística.`);
+  }
+
+  const nextLevels = {
+    ...currentLevels,
+    [stat]: currentLevel + 1,
+  };
+
+  const nextUpgradesMap = {
+    ...(current.fighterUpgrades ?? {}),
+    [fighterId]: nextLevels,
+  };
+
+  const localMap = getLocalFighterUpgrades();
+  saveLocalFighterUpgrades({
+    ...localMap,
+    [fighterId]: nextLevels,
+  });
+
+  const nextCoins = current.coins - cost;
+  const updatedProfile: UserProfile = {
+    ...current,
     coins: nextCoins,
-    unlockedAvatars: nextUnlockedAvatars,
-    avatarId,
+    fighterUpgrades: nextUpgradesMap,
+  };
+
+  return persistProfileChanges(
+    updatedProfile,
+    {
+      coins: nextCoins,
+      fighterUpgrades: nextUpgradesMap,
+    },
+    { coins: -cost }
+  );
+}
+
+export async function unlockSkinWithCoins(
+  uid: string,
+  skinId: string
+): Promise<UserProfile> {
+  const skin = FIGHTER_SKINS.find((s) => s.id === skinId);
+  if (!skin || !skin.priceCoins) {
+    throw new Error("Esta skin no está disponible para compra con monedas.");
+  }
+
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  const unlocked = Array.from(
+    new Set([...(current.unlockedSkins ?? []), ...getLocalUnlockedSkins()])
+  );
+  if (unlocked.includes(skinId)) {
+    throw new Error("Ya tienes esta skin desbloqueada.");
+  }
+
+  if (current.coins < skin.priceCoins) {
+    throw new Error(`Necesitas ${skin.priceCoins} monedas para desbloquear esta skin.`);
+  }
+
+  const nextUnlocked = [...unlocked, skinId];
+  const nextEquipped = {
+    ...getLocalEquippedSkins(),
+    ...(current.equippedSkins ?? {}),
+    [skin.fighterId]: skinId,
+  };
+  const nextCoins = current.coins - skin.priceCoins;
+
+  saveLocalUnlockedSkins(nextUnlocked);
+  saveLocalEquippedSkins(nextEquipped);
+
+  const updatedProfile: UserProfile = {
+    ...current,
+    coins: nextCoins,
+    unlockedSkins: nextUnlocked,
+    equippedSkins: nextEquipped,
+  };
+
+  return persistProfileChanges(
+    updatedProfile,
+    {
+      coins: nextCoins,
+      unlockedSkins: nextUnlocked,
+      equippedSkins: nextEquipped,
+    },
+    { coins: -skin.priceCoins }
+  );
+}
+
+export async function equipFighterSkin(
+  uid: string,
+  fighterId: string,
+  skinId: string
+): Promise<UserProfile> {
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  const nextEquipped = {
+    ...getLocalEquippedSkins(),
+    ...(current.equippedSkins ?? {}),
+    [fighterId]: skinId,
+  };
+  saveLocalEquippedSkins(nextEquipped);
+
+  const updatedProfile: UserProfile = {
+    ...current,
+    equippedSkins: nextEquipped,
+  };
+
+  return persistProfileChanges(updatedProfile, {
+    equippedSkins: nextEquipped,
   });
 }
 
-/**
- * Obtiene la tabla de posiciones global ordenada por `rankingPoints`.
- */
 export async function getGlobalRanking(maxResults = 50): Promise<UserProfile[]> {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     return [];
@@ -818,9 +1076,6 @@ export async function getGlobalRanking(maxResults = 50): Promise<UserProfile[]> 
   );
 }
 
-/**
- * Guarda la aceptación de Términos, Privacidad y Cookies en localStorage y Firestore ({ merge: true }).
- */
 export async function acceptLegalTerms(uid?: string): Promise<UserProfile | null> {
   if (typeof window !== "undefined") {
     try {
@@ -845,10 +1100,23 @@ export async function acceptLegalTerms(uid?: string): Promise<UserProfile | null
   });
 }
 
-/**
- * Consulta en Firestore `apps_config/duelo_extremo` la versión más reciente disponible.
- * Si no hay conexión o el documento no existe, retorna null para jugar offline sin bloqueos.
- */
+function parseReleaseNotes(raw: unknown, fallbackChangelog?: unknown): string[] {
+  if (Array.isArray(raw)) {
+    return raw.map((item) => String(item).trim()).filter(Boolean);
+  }
+  const text =
+    typeof raw === "string" && raw.trim()
+      ? raw
+      : typeof fallbackChangelog === "string"
+        ? fallbackChangelog
+        : "";
+  if (!text.trim()) return [];
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.replace(/^[-*•]\s*/, "").trim())
+    .filter(Boolean);
+}
+
 export async function getRemoteAppUpdateConfig(): Promise<AppUpdateConfig | null> {
   if (typeof navigator !== "undefined" && !navigator.onLine) {
     return null;
@@ -860,16 +1128,608 @@ export async function getRemoteAppUpdateConfig(): Promise<AppUpdateConfig | null
     const snap = await getDoc(ref);
     if (!snap.exists()) return null;
 
-    const data = snap.data() as Partial<AppUpdateConfig>;
+    const data = snap.data() as Record<string, unknown>;
     if (!data.latestVersion || !data.apkUrl) return null;
+
+    const changelog = typeof data.changelog === "string" ? data.changelog : "";
+    const releaseNotes = parseReleaseNotes(data.releaseNotes, changelog);
+    const forceWinterEvent = Boolean(data.forceWinterEvent ?? false);
+    setRemoteForceWinterEvent(forceWinterEvent);
 
     return {
       latestVersion: String(data.latestVersion).trim(),
       apkUrl: String(data.apkUrl).trim(),
       forceUpdate: Boolean(data.forceUpdate ?? false),
-      changelog: typeof data.changelog === "string" ? data.changelog : "",
+      releaseNotes,
+      changelog,
+      forceWinterEvent,
     };
   } catch {
     return null;
   }
+}
+
+export function getLocalClaimedGifts(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(CLAIMED_GIFTS_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalClaimedGifts(ids: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      CLAIMED_GIFTS_STORAGE_KEY,
+      JSON.stringify(Array.from(new Set(ids)))
+    );
+  } catch {
+    // Ignorar errores de cuota
+  }
+}
+
+export function getLocalWinterTreeClaimed(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(WINTER_TREE_STORAGE_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export async function claimWinterTreeGift(uid: string): Promise<{
+  rewardCoins: number;
+  updatedProfile: UserProfile;
+}> {
+  const todayKey = getWinterDateKey();
+  const localClaimed = getLocalWinterTreeClaimed();
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  const merged = Array.from(
+    new Set([...localClaimed, ...(current.winterTreeClaimed ?? [])])
+  );
+  if (merged.includes(todayKey)) {
+    throw new Error("Ya reclamaste el regalo de hoy bajo el árbol.");
+  }
+
+  const tiers = [150, 200, 250, 350, 500];
+  const rewardCoins = tiers[Math.floor(Math.random() * tiers.length)] ?? 200;
+  const nextClaimed = [...merged, todayKey];
+
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(
+        WINTER_TREE_STORAGE_KEY,
+        JSON.stringify(nextClaimed)
+      );
+    } catch {
+      // Ignorar
+    }
+  }
+
+  const nextCoins = current.coins + rewardCoins;
+  const updatedProfile: UserProfile = {
+    ...current,
+    coins: nextCoins,
+    winterTreeClaimed: nextClaimed,
+  };
+
+  const persisted = await persistProfileChanges(
+    updatedProfile,
+    { coins: nextCoins, winterTreeClaimed: nextClaimed },
+    { coins: rewardCoins }
+  );
+
+  return { rewardCoins, updatedProfile: persisted };
+}
+
+export async function completeWinterRunnerMatch(params: {
+  uid: string;
+  distance: number;
+  obstaclesCleared: number;
+  boxesCaught: number;
+}): Promise<{
+  rankPointsEarned: number;
+  addedPendingGifts: number;
+  totalPendingGifts: number;
+  wasRewardedRun: boolean;
+  nextUnlockCost: number;
+  updatedProfile: UserProfile;
+}> {
+  const { uid, distance, obstaclesCleared, boxesCaught } = params;
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  const rankPointsEarned = calculateWinterRunnerRankPoints({
+    distance,
+    obstaclesCleared,
+    boxesCaught,
+  });
+
+  const progress = getWinterRunnerProgress(current);
+  const wasRewardedRun = progress.dailyRewardRuns < MAX_DAILY_WINTER_RUNS;
+  const safeCaught = Math.min(MAX_GIFTS_PER_RUN, Math.max(0, Math.floor(boxesCaught)));
+  const addedPendingGifts = wasRewardedRun ? safeCaught : 0;
+  const totalPendingGifts = wasRewardedRun
+    ? Math.min(MAX_GIFTS_PER_RUN, progress.pendingGifts + addedPendingGifts)
+    : progress.pendingGifts;
+  const nextBestScore = Math.max(progress.bestScore, Math.round(distance));
+
+  const nextProgress = {
+    date: progress.date,
+    dailyRewardRuns: progress.dailyRewardRuns,
+    bestScore: nextBestScore,
+    pendingGifts: totalPendingGifts,
+    unlockCount: progress.unlockCount,
+  };
+  saveLocalWinterRunnerProgress(nextProgress);
+
+  const nextRank = (current.rankingPoints ?? 1000) + rankPointsEarned;
+
+  const updatedProfile: UserProfile = {
+    ...current,
+    rankingPoints: nextRank,
+    points: nextRank,
+    winterEventProgress: nextProgress,
+  };
+
+  const persisted = await persistProfileChanges(
+    updatedProfile,
+    {
+      rankingPoints: nextRank,
+      points: nextRank,
+      winterEventProgress: nextProgress,
+    },
+    { rankingPoints: rankPointsEarned }
+  );
+
+  return {
+    rankPointsEarned,
+    addedPendingGifts,
+    totalPendingGifts,
+    wasRewardedRun,
+    nextUnlockCost: getNextGiftUnlockCost(progress.unlockCount),
+    updatedProfile: persisted,
+  };
+}
+
+export async function unlockWinterRunnerGifts(uid: string): Promise<{
+  unlockCost: number;
+  totalCoinsWon: number;
+  netCoinsDelta: number;
+  rewards: WinterBoxRewardResult[];
+  updatedProfile: UserProfile;
+}> {
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  const progress = getWinterRunnerProgress(current);
+  const giftsToOpen = Math.min(MAX_GIFTS_PER_RUN, Math.max(0, progress.pendingGifts));
+  if (giftsToOpen <= 0) {
+    throw new Error("No tienes regalos pendientes por desbloquear.");
+  }
+
+  const unlockCost = getNextGiftUnlockCost(progress.unlockCount);
+  if (current.coins < unlockCost) {
+    throw new Error(
+      `Saldo insuficiente: necesitas ${unlockCost.toLocaleString("es-MX")} Coins y tienes ${current.coins.toLocaleString("es-MX")}.`
+    );
+  }
+
+  const ownedAvatars = new Set(current.unlockedAvatars ?? [DEFAULT_FREE_AVATAR_ID]);
+  const ownedSkins = new Set([
+    ...(current.unlockedSkins ?? []),
+    ...getLocalUnlockedSkins(),
+  ]);
+  const rewards: WinterBoxRewardResult[] = [];
+  let totalCoinsWon = 0;
+
+  for (let i = 0; i < giftsToOpen; i++) {
+    const res = rollWinterBoxReward(ownedAvatars, ownedSkins);
+    rewards.push(res);
+    totalCoinsWon += res.coinsAwarded;
+  }
+
+  const nextUnlockCount = progress.unlockCount + 1;
+  const nextDailyRuns = Math.min(
+    MAX_DAILY_WINTER_RUNS,
+    progress.dailyRewardRuns + 1
+  );
+  const nextProgress = {
+    date: progress.date,
+    dailyRewardRuns: nextDailyRuns,
+    bestScore: progress.bestScore,
+    pendingGifts: 0,
+    unlockCount: nextUnlockCount,
+  };
+  saveLocalWinterRunnerProgress(nextProgress);
+
+  const netCoinsDelta = totalCoinsWon - unlockCost;
+  const nextCoins = Math.max(0, current.coins + netCoinsDelta);
+  const nextAvatars = Array.from(ownedAvatars);
+  const nextSkins = Array.from(ownedSkins);
+  saveLocalUnlockedSkins(nextSkins);
+
+  const updatedProfile: UserProfile = {
+    ...current,
+    coins: nextCoins,
+    unlockedAvatars: nextAvatars,
+    unlockedSkins: nextSkins,
+    winterEventProgress: nextProgress,
+  };
+
+  const persisted = await persistProfileChanges(
+    updatedProfile,
+    {
+      coins: nextCoins,
+      unlockedAvatars: nextAvatars,
+      unlockedSkins: nextSkins,
+      winterEventProgress: nextProgress,
+    },
+    { coins: netCoinsDelta }
+  );
+
+  return {
+    unlockCost,
+    totalCoinsWon,
+    netCoinsDelta,
+    rewards,
+    updatedProfile: persisted,
+  };
+}
+
+export function isLocalNewYear2027Claimed(): boolean {
+  if (typeof window === "undefined") return false;
+  try {
+    return window.localStorage.getItem(NEW_YEAR_2027_STORAGE_KEY) === "1";
+  } catch {
+    return false;
+  }
+}
+
+export async function claimNewYear2027Gift(uid: string): Promise<{
+  coinsAwarded: number;
+  unlockedAvatarName: string;
+  updatedProfile: UserProfile;
+}> {
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  if (isLocalNewYear2027Claimed() || current.newYear2027Claimed) {
+    throw new Error("Ya canjeaste tu regalo de Año Nuevo 2027.");
+  }
+
+  const unlocked = new Set(current.unlockedAvatars ?? [DEFAULT_FREE_AVATAR_ID]);
+  const lockedPool = AVATARS.filter((a) => !unlocked.has(a.id));
+  const chosenAvatar =
+    (lockedPool.length > 0
+      ? lockedPool[Math.floor(Math.random() * lockedPool.length)]
+      : AVATARS[Math.floor(Math.random() * AVATARS.length)]) ?? AVATARS[0];
+
+  unlocked.add(chosenAvatar.id);
+  const nextAvatars = Array.from(unlocked);
+  const coinsAwarded = 2000;
+  const nextCoins = current.coins + coinsAwarded;
+
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(NEW_YEAR_2027_STORAGE_KEY, "1");
+    } catch {
+      // Ignorar
+    }
+  }
+
+  const updatedProfile: UserProfile = {
+    ...current,
+    coins: nextCoins,
+    unlockedAvatars: nextAvatars,
+    newYear2027Claimed: true,
+  };
+
+  const persisted = await persistProfileChanges(
+    updatedProfile,
+    {
+      coins: nextCoins,
+      unlockedAvatars: nextAvatars,
+      newYear2027Claimed: true,
+    },
+    { coins: coinsAwarded }
+  );
+
+  return {
+    coinsAwarded,
+    unlockedAvatarName: chosenAvatar.name,
+    updatedProfile: persisted,
+  };
+}
+
+export async function getGlobalAnnouncements(): Promise<GlobalAnnouncement[]> {
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return [];
+  }
+
+  const results: GlobalAnnouncement[] = [];
+  const seenIds = new Set<string>();
+
+  try {
+    await ensureFirebasePersistence();
+
+    const snap = await getDocs(collection(db, "global_announcements"));
+    snap.forEach((d) => {
+      const data = d.data() as Record<string, unknown>;
+      if (data.active === false) return;
+      const id = String(data.id ?? d.id).trim();
+      const title = String(data.title ?? "").trim();
+      const body = String(data.body ?? "").trim();
+      const rewardCoins = Math.max(0, Math.round(Number(data.rewardCoins ?? 0) || 0));
+      if (!id || (!title && !body)) return;
+      seenIds.add(id);
+      results.push({ id, title, body, rewardCoins, active: true });
+    });
+
+    const cfgSnap = await getDoc(doc(db, "apps_config", "duelo_extremo"));
+    if (cfgSnap.exists()) {
+      const cfg = cfgSnap.data() as Record<string, unknown>;
+      if (cfg.announcementTitle || cfg.announcementBody) {
+        const id = String(cfg.announcementId ?? "config_global_msg").trim();
+        if (!seenIds.has(id) && cfg.announcementActive !== false) {
+          seenIds.add(id);
+          results.push({
+            id,
+            title: String(cfg.announcementTitle ?? "Aviso Xela").trim(),
+            body: String(cfg.announcementBody ?? "").trim(),
+            rewardCoins: Math.max(
+              0,
+              Math.round(Number(cfg.announcementRewardCoins ?? 0) || 0)
+            ),
+            active: true,
+          });
+        }
+      }
+    }
+  } catch {
+    return results;
+  }
+
+  return results;
+}
+
+export async function claimAnnouncementGift(
+  uid: string,
+  announcement: GlobalAnnouncement
+): Promise<UserProfile> {
+  if (announcement.rewardCoins <= 0) {
+    throw new Error("Este anuncio no incluye monedas para reclamar.");
+  }
+
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  const localClaimed = getLocalClaimedGifts();
+  const profileClaimed = current.claimedGifts ?? [];
+  const mergedClaimed = Array.from(new Set([...localClaimed, ...profileClaimed]));
+
+  if (mergedClaimed.includes(announcement.id)) {
+    throw new Error("Ya reclamaste este regalo anteriormente.");
+  }
+
+  const nextClaimed = [...mergedClaimed, announcement.id];
+  const nextCoins = current.coins + announcement.rewardCoins;
+
+  saveLocalClaimedGifts(nextClaimed);
+
+  const updatedProfile: UserProfile = {
+    ...current,
+    coins: nextCoins,
+    claimedGifts: nextClaimed,
+  };
+
+  saveCachedUserProfile(updatedProfile);
+  saveCachedSession(updatedProfile);
+
+  if (typeof navigator !== "undefined" && !navigator.onLine) {
+    return persistProfileChanges(
+      updatedProfile,
+      { coins: nextCoins, claimedGifts: nextClaimed },
+      { coins: announcement.rewardCoins }
+    );
+  }
+
+  try {
+    await ensureFirebasePersistence();
+    await setDoc(
+      doc(db, USERS_COLLECTION, uid),
+      {
+        coins: increment(announcement.rewardCoins),
+        claimedGifts: arrayUnion(announcement.id),
+      },
+      { merge: true }
+    );
+  } catch {
+    return persistProfileChanges(
+      updatedProfile,
+      { coins: nextCoins, claimedGifts: nextClaimed },
+      { coins: announcement.rewardCoins }
+    );
+  }
+
+  return updatedProfile;
+}
+
+const CLAIMED_PLAYER_GIFTS_KEY = "xela_claimed_player_gifts";
+
+export function getLocalClaimedPlayerGifts(): string[] {
+  if (typeof window === "undefined") return [];
+  try {
+    const raw = window.localStorage.getItem(CLAIMED_PLAYER_GIFTS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveLocalClaimedPlayerGifts(ids: string[]): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.localStorage.setItem(
+      CLAIMED_PLAYER_GIFTS_KEY,
+      JSON.stringify(Array.from(new Set(ids)))
+    );
+  } catch {
+    // Ignorar
+  }
+}
+
+export async function getPendingPlayerGifts(uid: string): Promise<PlayerGift[]> {
+  if (!uid || (typeof navigator !== "undefined" && !navigator.onLine)) {
+    return [];
+  }
+
+  const localClaimed = new Set(getLocalClaimedPlayerGifts());
+  const results: PlayerGift[] = [];
+  const seen = new Set<string>();
+
+  const parseGiftDoc = (
+    id: string,
+    source: PlayerGift["source"],
+    data: Record<string, unknown>
+  ) => {
+    if (data.claimed === true || localClaimed.has(id) || seen.has(id)) return;
+    const title = String(data.title ?? "¡Regalo Especial!").trim();
+    const message = String(data.message ?? "").trim();
+    const rewardCoins = Math.max(0, Math.round(Number(data.rewardCoins ?? 0) || 0));
+    const rewardIcons = Array.isArray(data.rewardIcons)
+      ? data.rewardIcons.filter((x): x is string => typeof x === "string" && x.trim().length > 0)
+      : [];
+    seen.add(id);
+    results.push({
+      id,
+      source,
+      title,
+      message,
+      rewardCoins,
+      rewardIcons,
+      claimed: false,
+    });
+  };
+
+  try {
+    await ensureFirebasePersistence();
+
+    const userGiftsSnap = await getDocs(
+      collection(db, USERS_COLLECTION, uid, "gifts")
+    );
+    userGiftsSnap.forEach((d) =>
+      parseGiftDoc(d.id, "user_gifts", d.data() as Record<string, unknown>)
+    );
+
+    const globalPlayerGiftsSnap = await getDocs(
+      query(collection(db, "player_gifts"), where("targetUid", "==", uid))
+    );
+    globalPlayerGiftsSnap.forEach((d) =>
+      parseGiftDoc(d.id, "player_gifts", d.data() as Record<string, unknown>)
+    );
+  } catch {
+    return results;
+  }
+
+  return results;
+}
+
+export async function claimPlayerGift(
+  uid: string,
+  gift: PlayerGift
+): Promise<UserProfile> {
+  const localClaimed = getLocalClaimedPlayerGifts();
+  if (gift.claimed || localClaimed.includes(gift.id)) {
+    throw new Error("Este regalo ya fue reclamado.");
+  }
+
+  const current =
+    getCachedUserProfile(uid) ?? (await getUserProfile(uid));
+  if (!current) {
+    throw new Error("No se encontró el perfil del usuario.");
+  }
+
+  const nextCoins = current.coins + gift.rewardCoins;
+  const nextAvatars = Array.from(
+    new Set([...(current.unlockedAvatars ?? []), ...gift.rewardIcons])
+  );
+  const nextClaimed = Array.from(new Set([...localClaimed, gift.id]));
+
+  saveLocalClaimedPlayerGifts(nextClaimed);
+
+  const updatedProfile: UserProfile = {
+    ...current,
+    coins: nextCoins,
+    unlockedAvatars: nextAvatars,
+  };
+
+  saveCachedUserProfile(updatedProfile);
+  saveCachedSession(updatedProfile);
+
+  try {
+    await ensureFirebasePersistence();
+
+    const userUpdates: Record<string, unknown> = {};
+    if (gift.rewardCoins > 0) {
+      userUpdates.coins = increment(gift.rewardCoins);
+    }
+    if (gift.rewardIcons.length > 0) {
+      userUpdates.unlockedAvatars = arrayUnion(...gift.rewardIcons);
+    }
+    if (Object.keys(userUpdates).length > 0) {
+      await setDoc(doc(db, USERS_COLLECTION, uid), userUpdates, { merge: true });
+    }
+
+    const giftRef =
+      gift.source === "user_gifts"
+        ? doc(db, USERS_COLLECTION, uid, "gifts", gift.id)
+        : doc(db, "player_gifts", gift.id);
+    await setDoc(
+      giftRef,
+      { claimed: true, claimedAt: serverTimestamp() },
+      { merge: true }
+    );
+  } catch {
+    return persistProfileChanges(
+      updatedProfile,
+      { coins: nextCoins, unlockedAvatars: nextAvatars },
+      gift.rewardCoins > 0 ? { coins: gift.rewardCoins } : undefined
+    );
+  }
+
+  return updatedProfile;
 }

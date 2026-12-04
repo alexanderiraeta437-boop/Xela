@@ -66,6 +66,14 @@ export interface Artifact {
   accentColor: string;
 }
 
+export interface FighterUpgradeLevels {
+  power: number;
+  speed: number;
+  hp: number;
+}
+
+export type FighterUpgradeStat = keyof FighterUpgradeLevels;
+
 /**
  * Documento de usuario almacenado en Firestore (colección `users/{uid}`)
  * y cacheado localmente bajo `xela_cached_session`.
@@ -90,6 +98,19 @@ export interface UserProfile {
   ownedArtifacts: string[];
   inventory: string[];
   equippedArtifacts: Record<string, string[]>;
+  fighterUpgrades?: Record<string, FighterUpgradeLevels>;
+  claimedGifts?: string[];
+  winterTreeClaimed?: string[];
+  winterEventProgress?: {
+    date: string;
+    dailyRewardRuns: number;
+    bestScore?: number;
+    pendingGifts?: number;
+    unlockCount?: number;
+  };
+  unlockedSkins?: string[];
+  equippedSkins?: Record<string, string>;
+  newYear2027Claimed?: boolean;
   unlockedAvatars: string[];
   legalAccepted: boolean;
   createdAt: Timestamp | number | null;
@@ -103,7 +124,20 @@ export interface AppUpdateConfig {
   latestVersion: string;
   apkUrl: string;
   forceUpdate: boolean;
-  changelog: string;
+  releaseNotes: string[];
+  changelog?: string;
+  forceWinterEvent?: boolean;
+}
+
+/**
+ * Mensaje global remoto o regalo de monedas del desarrollador.
+ */
+export interface GlobalAnnouncement {
+  id: string;
+  title: string;
+  body: string;
+  rewardCoins: number;
+  active?: boolean;
 }
 
 /**
@@ -128,6 +162,8 @@ export interface PlayerCombatSync {
   hitSeq: number;
   round?: number;
   equippedArtifacts?: string[];
+  fighterUpgrades?: FighterUpgradeLevels;
+  skinId?: string;
   damageTaken?: number;
   updatedAt: number;
 }
@@ -154,6 +190,14 @@ export interface RoomData {
     guest?: PlayerCombatSync;
     roundTimer?: number;
     startedAt?: number;
+    roundResult?: {
+      round: number;
+      winnerRole: "host" | "guest";
+      reason: string;
+      hostWins: number;
+      guestWins: number;
+      updatedAt: number;
+    };
   };
 }
 
@@ -198,4 +242,17 @@ export interface MatchResult {
   durationSeconds: number;
   playerRoundsWon: number;
   opponentRoundsWon: number;
+}
+
+/**
+ * Regalo o mensaje personalizado enviado a un jugador específico en Firestore.
+ */
+export interface PlayerGift {
+  id: string;
+  source: "user_gifts" | "player_gifts";
+  title: string;
+  message: string;
+  rewardCoins: number;
+  rewardIcons: string[];
+  claimed: boolean;
 }

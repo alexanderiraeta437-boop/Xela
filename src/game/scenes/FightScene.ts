@@ -15,7 +15,7 @@ import { FighterEntity } from "@/game/characters/FighterEntity";
 import { CombatSystem } from "@/game/systems/CombatSystem";
 import { AISystem } from "@/game/systems/AISystem";
 import { MultiplayerSyncSystem } from "@/game/systems/MultiplayerSyncSystem";
-import { finishRoom, subscribeRoom } from "@/lib/rtdb";
+import { finishRoom, subscribeRoom, syncRoomRoundResult } from "@/lib/rtdb";
 import { soundManager } from "@/game/SoundManager";
 
 /**
@@ -60,6 +60,7 @@ export class FightScene extends Phaser.Scene {
   private currentRound = 1;
   private localRoundsWon = 0;
   private opponentRoundsWon = 0;
+  private lastSyncedRoundResult = 0;
   private roundTransitioning = false;
 
   private roundTimer = ROUND_DURATION_SECONDS;
@@ -84,6 +85,7 @@ export class FightScene extends Phaser.Scene {
     this.currentRound = 1;
     this.localRoundsWon = 0;
     this.opponentRoundsWon = 0;
+    this.lastSyncedRoundResult = 0;
     this.roundTransitioning = false;
     this.matchEnded = false;
 
@@ -112,7 +114,9 @@ export class FightScene extends Phaser.Scene {
       playerChar,
       this.localStartX,
       !this.isGuest,
-      this.runtimeConfig.playerEquippedArtifacts ?? []
+      this.runtimeConfig.playerEquippedArtifacts ?? [],
+      this.runtimeConfig.playerFighterUpgrades,
+      this.runtimeConfig.playerSkinId
     );
     this.opponentFighter = new FighterEntity(
       this,
@@ -123,7 +127,7 @@ export class FightScene extends Phaser.Scene {
 
     this.combatSystem = new CombatSystem(this);
 
-    if (this.runtimeConfig.mode === "ai") {
+    if (this.runtimeConfig.mode === "ai" && !this.runtimeConfig.isPractice) {
       this.aiSystem = new AISystem(this.runtimeConfig.difficulty);
     } else if (this.runtimeConfig.roomCode && this.runtimeConfig.role) {
       this.mpSync = new MultiplayerSyncSystem(
@@ -162,7 +166,33 @@ export class FightScene extends Phaser.Scene {
             return;
           }
 
+          if (
+            roomData.combat?.roundResult &&
+            roomData.combat.roundResult.round > this.lastSyncedRoundResult &&
+            roomData.combat.roundResult.round === this.currentRound
+          ) {
+            const rr = roomData.combat.roundResult;
+            this.lastSyncedRoundResult = rr.round;
+            if (this.isGuest) {
+              this.localRoundsWon = rr.guestWins;
+              this.opponentRoundsWon = rr.hostWins;
+              this.applyRoundOutcome(rr.winnerRole === "guest", rr.reason, true);
+              return;
+            }
+          }
+
           if (roomData.status === "finished" && roomData.winnerUid) {
+            const rr = roomData.combat?.roundResult;
+            const maxWins = rr
+              ? Math.max(rr.hostWins, rr.guestWins)
+              : Math.max(this.localRoundsWon, this.opponentRoundsWon);
+            // No finalizar la partida si van 1-1 (debe jugarse hasta que alguien alcance wins >= 2)
+            if (maxWins < 2) return;
+
+            if (rr) {
+              this.localRoundsWon = this.isGuest ? rr.guestWins : rr.hostWins;
+              this.opponentRoundsWon = this.isGuest ? rr.hostWins : rr.guestWins;
+            }
             const iWon = roomData.winnerUid === this.runtimeConfig.playerUid;
             if (!iWon) {
               this.localFighter.hp = 0;
@@ -349,18 +379,21 @@ export class FightScene extends Phaser.Scene {
     this.secondAccumulator += delta;
     if (this.secondAccumulator >= 1000) {
       this.secondAccumulator -= 1000;
-      this.roundTimer = Math.max(0, this.roundTimer - 1);
+      if (!this.runtimeConfig.isPractice) {
+        this.roundTimer = Math.max(0, this.roundTimer - 1);
+      }
       this.matchElapsedSeconds += 1;
-      if (this.roundTimer <= 0) {
+      if (!this.runtimeConfig.isPractice && this.roundTimer <= 0) {
         this.resolveTimeOver();
         return;
       }
     }
 
+    const practiceEnergyMult = this.runtimeConfig.isPractice ? 4 : 1;
     this.localFighter.energy = Math.min(
       100,
       this.localFighter.energy +
-        dtSec * 3.5 * this.localFighter.getEnergyGainMultiplier()
+        dtSec * 3.5 * practiceEnergyMult * this.localFighter.getEnergyGainMultiplier()
     );
     this.opponentFighter.energy = Math.min(
       100,
@@ -407,8 +440,12 @@ export class FightScene extends Phaser.Scene {
         this.opponentFighter
       );
       if (hit?.knockout) {
-        this.resolveRound(true, "K.O.");
-        return;
+        if (this.runtimeConfig.isPractice) {
+          this.opponentFighter.hp = this.opponentFighter.maxHp;
+        } else {
+          this.resolveRound(true, "K.O.");
+          return;
+        }
       }
     }
 
@@ -657,6 +694,43 @@ export class FightScene extends Phaser.Scene {
    */
   private resolveRound(localWonRound: boolean, reason: string): void {
     if (this.roundTransitioning || this.matchEnded) return;
+
+    // En salas online, el host es autoridad de la ronda para evitar desincronizaciones (ej. 1-1 terminando en ronda 2)
+    if (this.runtimeConfig.mode === "multiplayer" && this.isGuest) {
+      return;
+    }
+
+    if (localWonRound) {
+      this.localRoundsWon += 1;
+    } else {
+      this.opponentRoundsWon += 1;
+    }
+
+    if (
+      this.runtimeConfig.mode === "multiplayer" &&
+      this.runtimeConfig.roomCode
+    ) {
+      this.lastSyncedRoundResult = this.currentRound;
+      const winnerRole: "host" | "guest" = localWonRound ? "host" : "guest";
+      void syncRoomRoundResult(
+        this.runtimeConfig.roomCode,
+        this.currentRound,
+        winnerRole,
+        reason,
+        this.localRoundsWon,
+        this.opponentRoundsWon
+      );
+    }
+
+    this.applyRoundOutcome(localWonRound, reason, false);
+  }
+
+  private applyRoundOutcome(
+    localWonRound: boolean,
+    reason: string,
+    _fromRemoteSync: boolean
+  ): void {
+    if (this.roundTransitioning || this.matchEnded) return;
     this.roundTransitioning = true;
 
     // ko_voice.mp3 suena al derrotar al oponente en una ronda
@@ -664,10 +738,8 @@ export class FightScene extends Phaser.Scene {
     this.cameras.main.shake(220, 0.01);
 
     if (localWonRound) {
-      this.localRoundsWon += 1;
       this.opponentFighter.setAction("ko");
     } else {
-      this.opponentRoundsWon += 1;
       this.localFighter.setAction("ko");
     }
 

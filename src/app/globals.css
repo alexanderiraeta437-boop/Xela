@@ -32,11 +32,119 @@
 
   html {
     color-scheme: dark;
+    background-color: #050507;
+    width: 100%;
+    height: 100%;
   }
 
   body {
+    width: 100vw;
+    min-height: 100dvh;
     @apply bg-[#050507] text-foreground antialiased selection:bg-cyan-400/25 selection:text-white;
   }
+}
+
+@media (orientation: landscape) and (max-height: 500px) {
+  html {
+    font-size: clamp(12px, 3.2vh, 15px);
+  }
+}
+
+@keyframes xelaModalIn {
+  from {
+    opacity: 0;
+    transform: translateY(10px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes xelaDropdownIn {
+  from {
+    opacity: 0;
+    transform: translateY(-6px) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+.animate-xela-modal {
+  animation: xelaModalIn 0.22s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+.animate-xela-dropdown {
+  animation: xelaDropdownIn 0.18s cubic-bezier(0.16, 1, 0.3, 1) both;
+}
+
+/* Animación continua tipo idle/baile/emote para luchadores en el lobby */
+@keyframes xelaFighterIdle {
+  0%,
+  100% {
+    transform: translateY(0px) scale(1) rotate(0deg);
+  }
+  25% {
+    transform: translateY(-4px) scale(1.03, 0.98) rotate(-1.5deg);
+  }
+  50% {
+    transform: translateY(-1px) scale(0.99, 1.02) rotate(0deg);
+  }
+  75% {
+    transform: translateY(-5px) scale(1.03, 0.98) rotate(1.5deg);
+  }
+}
+
+.animate-fighter-idle {
+  animation: xelaFighterIdle 2.2s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+@keyframes xelaFighterDance {
+  0%,
+  100% {
+    transform: translateY(0px) rotate(0deg) scale(1);
+  }
+  20% {
+    transform: translateY(-8px) rotate(-4deg) scale(1.04);
+  }
+  40% {
+    transform: translateY(-2px) rotate(3deg) scale(0.98, 1.03);
+  }
+  60% {
+    transform: translateY(-10px) rotate(4deg) scale(1.05);
+  }
+  80% {
+    transform: translateY(-3px) rotate(-2deg) scale(1.01);
+  }
+}
+
+.animate-fighter-dance {
+  animation: xelaFighterDance 1.8s ease-in-out infinite;
+  transform-origin: bottom center;
+}
+
+@keyframes xelaSnowFall {
+  0% {
+    transform: translateY(-10px) translateX(0px);
+    opacity: 0;
+  }
+  15% {
+    opacity: 0.85;
+  }
+  85% {
+    opacity: 0.75;
+  }
+  100% {
+    transform: translateY(102vh) translateX(22px);
+    opacity: 0;
+  }
+}
+
+.animate-xela-snow {
+  animation: xelaSnowFall 7s linear infinite;
 }
 
 /* Fondo sutil de rejilla táctica */

@@ -60,13 +60,13 @@ export function LegalModal({
 
   return (
     <div
-      className="fixed inset-0 z-[8500] flex items-end justify-center bg-black/75 px-4 pb-4 backdrop-blur-sm sm:items-center sm:pb-0"
+      className="fixed inset-0 z-[8500] flex items-center justify-center bg-black/75 p-2 backdrop-blur-sm sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-labelledby="legal-modal-title"
     >
       <div
-        className="relative w-full max-w-lg rounded-2xl border p-6 shadow-2xl"
+        className="relative max-h-[88dvh] w-[92vw] max-w-lg overflow-y-auto rounded-2xl border p-4 shadow-2xl animate-xela-modal"
         style={{
           background: "#0A0E17",
           borderColor: "rgba(0, 240, 255, 0.25)",

@@ -16,6 +16,7 @@ import {
   Check,
   ShieldCheck,
 } from "lucide-react";
+import { LoadingScreen } from "@/components/loading/LoadingScreen";
 import { GameLogo } from "@/components/ui/GameLogo";
 import { Footer } from "@/components/layout/Footer";
 import { LegalModal, type LegalTab } from "@/components/legal/LegalModal";
@@ -30,9 +31,13 @@ import { cn } from "@/lib/utils";
 const DEFAULT_APK_URL =
   "https://github.com/alexanderiraeta437-boop/Xela/releases/download/v2.0.0/DueloExtremo-v2.0.apk";
 
+const IS_OFFLINE_APK = process.env.NEXT_PUBLIC_OFFLINE_APK === "true";
+
 export default function LandingPage() {
   const router = useRouter();
-  const [isNativeApk, setIsNativeApk] = useState<boolean | null>(null);
+  const [isNativeApk, setIsNativeApk] = useState<boolean | null>(
+    IS_OFFLINE_APK ? true : null
+  );
   const [termsAccepted, setTermsAccepted] = useState(false);
   const [legalModalOpen, setLegalModalOpen] = useState(false);
   const [legalTab, setLegalTab] = useState<LegalTab>("terminos");
@@ -40,12 +45,10 @@ export default function LandingPage() {
   const [apkVersion, setApkVersion] = useState<string>(APP_VERSION);
 
   useEffect(() => {
-    const native = Capacitor.isNativePlatform();
+    const native = IS_OFFLINE_APK || Capacitor.isNativePlatform();
     setIsNativeApk(native);
 
     if (native) {
-      const cachedSession = getCachedSession();
-      router.replace(cachedSession ? "/dashboard" : "/login");
       return;
     }
 
@@ -103,9 +106,16 @@ export default function LandingPage() {
     link.remove();
   };
 
-  // En APK nativa ocultar por completo la landing page y descarga de APK
-  if (isNativeApk === true) {
-    return <div className="min-h-screen bg-[#050507]" />;
+  // En APK nativa u offline build omitir la landing page promocional y mostrar carga directa
+  if (IS_OFFLINE_APK || isNativeApk === true) {
+    return (
+      <LoadingScreen
+        onReady={() => {
+          const cachedSession = getCachedSession();
+          router.replace(cachedSession ? "/dashboard" : "/login");
+        }}
+      />
+    );
   }
 
   return (

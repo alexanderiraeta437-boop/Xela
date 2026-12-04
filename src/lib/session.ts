@@ -117,6 +117,32 @@ export function normalizeUserProfile(
     typeof window !== "undefined" &&
     localStorage.getItem(LEGAL_ACCEPTED_KEY) === "true";
 
+  const winterEventProgress =
+    docData.winterEventProgress && typeof docData.winterEventProgress === "object"
+      ? {
+          date:
+            typeof docData.winterEventProgress.date === "string"
+              ? docData.winterEventProgress.date
+              : "",
+          dailyRewardRuns: Math.max(
+            0,
+            Math.floor(Number(docData.winterEventProgress.dailyRewardRuns ?? 0) || 0)
+          ),
+          bestScore: Math.max(
+            0,
+            Math.floor(Number(docData.winterEventProgress.bestScore ?? 0) || 0)
+          ),
+          pendingGifts: Math.max(
+            0,
+            Math.floor(Number(docData.winterEventProgress.pendingGifts ?? 0) || 0)
+          ),
+          unlockCount: Math.max(
+            0,
+            Math.floor(Number(docData.winterEventProgress.unlockCount ?? 0) || 0)
+          ),
+        }
+      : undefined;
+
   return {
     uid: docData.uid,
     email: typeof docData.email === "string" ? docData.email : "",
@@ -140,6 +166,17 @@ export function normalizeUserProfile(
     ownedArtifacts: mergedArtifacts,
     inventory: mergedArtifacts,
     equippedArtifacts,
+    ...(docData.fighterUpgrades ? { fighterUpgrades: docData.fighterUpgrades } : {}),
+    ...(Array.isArray(docData.claimedGifts) ? { claimedGifts: docData.claimedGifts } : {}),
+    ...(Array.isArray(docData.winterTreeClaimed)
+      ? { winterTreeClaimed: docData.winterTreeClaimed }
+      : {}),
+    ...(winterEventProgress ? { winterEventProgress } : {}),
+    ...(Array.isArray(docData.unlockedSkins) ? { unlockedSkins: docData.unlockedSkins } : {}),
+    ...(docData.equippedSkins ? { equippedSkins: docData.equippedSkins } : {}),
+    ...(typeof docData.newYear2027Claimed === "boolean"
+      ? { newYear2027Claimed: docData.newYear2027Claimed }
+      : {}),
     unlockedAvatars,
     legalAccepted: (docData.legalAccepted ?? false) || legalLocal,
     createdAt: docData.createdAt ?? null,

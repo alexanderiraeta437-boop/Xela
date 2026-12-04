@@ -1,5 +1,15 @@
 import * as Phaser from "phaser";
-import type { CombatAction, Fighter } from "@/types";
+import type {
+  CombatAction,
+  Fighter,
+  FighterUpgradeLevels,
+} from "@/types";
+import {
+  computeUpgradeMultipliers,
+  DEFAULT_FIGHTER_UPGRADES,
+  normalizeUpgradeLevels,
+} from "@/lib/upgrades";
+import { getSkinById, type FighterSkin } from "@/lib/skins";
 import {
   computeFighterArtifactBonuses,
   getArtifactById,
@@ -74,10 +84,15 @@ export class FighterEntity {
   public comboResetTimer = 0;
   public lastActionUsed: CombatAction = "idle";
 
-  private readonly accentHex: number;
+  private accentHex: number;
+  private primaryHex = 0x111726;
   private flashTimer = 0;
+  public skinId: string;
+  private skinAccessoryGroup: Phaser.GameObjects.Container | null = null;
   public equippedArtifactIds: string[] = [];
   private artifactBonuses: ComputedArtifactBonuses;
+  public upgradeLevels: FighterUpgradeLevels = { ...DEFAULT_FIGHTER_UPGRADES };
+  private upgradeMults = computeUpgradeMultipliers(DEFAULT_FIGHTER_UPGRADES);
   private accessoryGlowRings: Phaser.GameObjects.Arc[] = [];
   private shurikenOrbiters: Phaser.GameObjects.Container[] = [];
 
@@ -86,7 +101,9 @@ export class FighterEntity {
     fighter: Fighter,
     x: number,
     isPlayerOne: boolean,
-    equippedArtifactIds: string[] = []
+    equippedArtifactIds: string[] = [],
+    upgradeLevels?: FighterUpgradeLevels,
+    skinId?: string
   ) {
     this.fighter = fighter;
     this.isPlayerOne = isPlayerOne;
@@ -98,12 +115,28 @@ export class FighterEntity {
       fighter.id,
       this.equippedArtifactIds
     );
+    this.upgradeLevels = normalizeUpgradeLevels(upgradeLevels);
+    this.upgradeMults = computeUpgradeMultipliers(this.upgradeLevels);
 
-    this.maxHp = fighter.stats.hp * 2;
+    const activeSkin: FighterSkin = getSkinById(fighter.id, skinId);
+    this.skinId = activeSkin.id;
+
+    this.maxHp = Math.round(fighter.stats.hp * 2 * this.upgradeMults.hpMult);
     this.hp = this.maxHp;
     this.accentHex = Phaser.Display.Color.HexStringToColor(
-      fighter.themeColor
+      activeSkin.accentColor
     ).color;
+    this.primaryHex =
+      activeSkin.rarity === "base"
+        ? 0x111726
+        : Phaser.Display.Color.HexStringToColor(activeSkin.primaryColor).color;
+    const auraHex = Phaser.Display.Color.HexStringToColor(
+      activeSkin.auraColor
+    ).color;
+    const isCustomSkin = activeSkin.rarity !== "base";
+    const limbFill = isCustomSkin ? this.primaryHex : 0x131828;
+    const armorFill = isCustomSkin ? this.primaryHex : 0x1d263b;
+    const headFill = isCustomSkin ? this.primaryHex : 0x161d2f;
 
     this.container = scene.add.container(this.x, this.y);
     this.container.setDepth(10);
@@ -112,10 +145,10 @@ export class FighterEntity {
     this.shadow = scene.add.ellipse(0, 4, 96, 20, 0x000000, 0.58);
     this.container.add(this.shadow);
 
-    // Aura de energía para K.O. / Accesorios
-    this.auraRing = scene.add.circle(0, -82, 68, this.accentHex, 0.08);
-    this.auraRing.setStrokeStyle(2.5, this.accentHex, 0.48);
-    this.auraRing.setVisible(false);
+    // Aura de energía para K.O. / Skins / Accesorios
+    this.auraRing = scene.add.circle(0, -82, 68, auraHex, isCustomSkin ? 0.14 : 0.08);
+    this.auraRing.setStrokeStyle(2.5, auraHex, isCustomSkin ? 0.65 : 0.48);
+    this.auraRing.setVisible(isCustomSkin);
     this.container.add(this.auraRing);
 
     // Grupo del cuerpo en escala 1.6x
@@ -129,14 +162,14 @@ export class FighterEntity {
     // 2. Pierna trasera (Izquierda) articulada: muslo -> rodilla -> bota
     this.leftHip = scene.add.container(-6, -34);
     const leftThigh = scene.add
-      .rectangle(0, 8, 9, 17, 0x0f1320)
+      .rectangle(0, 8, 9, 17, limbFill)
       .setStrokeStyle(1.5, this.accentHex, 0.75);
     this.leftKneePivot = scene.add.container(0, 16);
     const leftKneePad = scene.add
-      .circle(1, 0, 4.5, 0x1e293b)
+      .circle(1, 0, 4.5, armorFill)
       .setStrokeStyle(1.5, this.accentHex, 0.9);
     const leftShin = scene.add
-      .rectangle(0, 8, 8, 15, 0x141928)
+      .rectangle(0, 8, 8, 15, limbFill)
       .setStrokeStyle(1.2, this.accentHex, 0.65);
     const leftBoot = scene.add
       .rectangle(3, 15, 13, 6, 0x0a0e17)
@@ -147,14 +180,14 @@ export class FighterEntity {
     // Pierna delantera (Derecha) articulada: muslo -> rodilla -> bota
     this.rightHip = scene.add.container(6, -34);
     const rightThigh = scene.add
-      .rectangle(0, 8, 9, 17, 0x131828)
+      .rectangle(0, 8, 9, 17, limbFill)
       .setStrokeStyle(1.5, this.accentHex, 0.85);
     this.rightKneePivot = scene.add.container(0, 16);
     const rightKneePad = scene.add
-      .circle(1, 0, 4.5, 0x1e293b)
+      .circle(1, 0, 4.5, armorFill)
       .setStrokeStyle(1.5, this.accentHex, 0.95);
     const rightShin = scene.add
-      .rectangle(0, 8, 8, 15, 0x182034)
+      .rectangle(0, 8, 8, 15, limbFill)
       .setStrokeStyle(1.2, this.accentHex, 0.8);
     const rightBoot = scene.add
       .rectangle(3, 15, 13, 6, 0x0a0e17)
@@ -165,14 +198,14 @@ export class FighterEntity {
     // 3. Brazo trasero articulado con guante energético
     this.backShoulder = scene.add.container(-9, -56);
     const backUpperArm = scene.add
-      .rectangle(0, 6, 7.5, 13, 0x141928)
+      .rectangle(0, 6, 7.5, 13, limbFill)
       .setStrokeStyle(1.4, this.accentHex, 0.75);
     this.backElbow = scene.add.container(0, 12);
     const backElbowPad = scene.add
-      .circle(0, 0, 3.5, 0x1e293b)
+      .circle(0, 0, 3.5, armorFill)
       .setStrokeStyle(1.2, this.accentHex, 0.85);
     const backForearm = scene.add
-      .rectangle(4, 3, 11, 7, 0x1b2236)
+      .rectangle(4, 3, 11, 7, limbFill)
       .setStrokeStyle(1.4, this.accentHex, 0.85);
     const backGauntlet = scene.add
       .rectangle(10, 3, 8, 8, this.accentHex, 0.95)
@@ -182,7 +215,7 @@ export class FighterEntity {
 
     // 4. Torso blindado con núcleo brillante en el pecho
     this.torso = scene.add
-      .rectangle(0, -47, torsoW, torsoH, 0x111726)
+      .rectangle(0, -47, torsoW, torsoH, this.primaryHex)
       .setStrokeStyle(1.8, this.accentHex, 0.95);
 
     this.armorPlate = scene.add
@@ -195,16 +228,16 @@ export class FighterEntity {
           torsoW * 0.34, torsoH * 0.36,
           -torsoW * 0.34, torsoH * 0.36,
         ],
-        0x1d263b,
+        armorFill,
         0.95
       )
-      .setStrokeStyle(1.4, 0xffffff, 0.28);
+      .setStrokeStyle(1.4, isCustomSkin ? this.accentHex : 0xffffff, isCustomSkin ? 0.65 : 0.28);
 
     const shoulderLeft = scene.add
-      .polygon(-torsoW * 0.5, -59, [-6, -3, 6, -5, 4, 5, -5, 4], 0x1e293b)
+      .polygon(-torsoW * 0.5, -59, [-6, -3, 6, -5, 4, 5, -5, 4], armorFill)
       .setStrokeStyle(1.4, this.accentHex, 0.95);
     const shoulderRight = scene.add
-      .polygon(torsoW * 0.5, -59, [-4, -5, 6, -3, 5, 4, -4, 5], 0x1e293b)
+      .polygon(torsoW * 0.5, -59, [-4, -5, 6, -3, 5, 4, -4, 5], armorFill)
       .setStrokeStyle(1.4, this.accentHex, 0.95);
 
     const belt = scene.add
@@ -230,8 +263,8 @@ export class FighterEntity {
     }
 
     this.head = scene.add
-      .rectangle(0, 0, 19, 19, 0x161d2f)
-      .setStrokeStyle(1.6, 0xffffff, 0.45);
+      .rectangle(0, 0, 19, 19, headFill)
+      .setStrokeStyle(1.6, isCustomSkin ? this.accentHex : 0xffffff, 0.65);
     const maskLower = scene.add
       .rectangle(1, 4.5, 17, 8, 0x0b0f19)
       .setStrokeStyle(1, this.accentHex, 0.55);
@@ -245,14 +278,14 @@ export class FighterEntity {
     // 6. Brazo delantero articulado con guante energético
     this.frontShoulder = scene.add.container(8, -55);
     const frontUpperArm = scene.add
-      .rectangle(0, 6, 8, 13, 0x1b2236)
+      .rectangle(0, 6, 8, 13, limbFill)
       .setStrokeStyle(1.5, this.accentHex, 0.95);
     this.frontElbow = scene.add.container(0, 12);
     const frontElbowPad = scene.add
-      .circle(0, 0, 3.8, 0x1e293b)
+      .circle(0, 0, 3.8, armorFill)
       .setStrokeStyle(1.3, this.accentHex, 0.95);
     const frontForearm = scene.add
-      .rectangle(5, 2, 12, 7.5, 0x222c44)
+      .rectangle(5, 2, 12, 7.5, limbFill)
       .setStrokeStyle(1.5, this.accentHex, 1);
     const frontGauntlet = scene.add
       .rectangle(12, 2, 9, 9, this.accentHex, 1)
@@ -284,7 +317,72 @@ export class FighterEntity {
     // 7. Accesorios equipados (katanas, shurikens, auras) con glow encima
     this.buildEquippedArtifactsVisuals(scene);
 
+    // 8. Accesorios reales de Skin (gorro de Navidad, corona glacial, halo, bufanda)
+    this.buildSkinAccessoryVisuals(scene, activeSkin);
+
     this.applyFacing();
+  }
+
+  private buildSkinAccessoryVisuals(
+    scene: Phaser.Scene,
+    skin: FighterSkin
+  ): void {
+    if (skin.accessory === "none") return;
+
+    this.skinAccessoryGroup = scene.add.container(0, 0);
+    const isGreenFestive = this.fighter.id === "echo";
+    const hatColor = isGreenFestive ? 0x059669 : 0xdc2626;
+    const hatStroke = isGreenFestive ? 0x064e3b : 0x991b1b;
+
+    if (skin.accessory === "santaHat") {
+      // Cono rojo o verde del gorro navideño
+      const hatCone = scene.add
+        .polygon(0, -14, [-10, 4, -2, -12, 11, -7, 8, 4], hatColor, 1)
+        .setStrokeStyle(1.5, hatStroke, 1);
+      // Borde blanco peludo
+      const hatBrim = scene.add
+        .rectangle(0, -10, 22, 5.5, 0xffffff, 1)
+        .setStrokeStyle(1, 0xe2e8f0, 1);
+      // Punta / borla blanca
+      const pomPom = scene.add
+        .circle(-11, -21, 4.2, 0xffffff, 1)
+        .setStrokeStyle(1, 0xe2e8f0, 1);
+      // Bufanda invernal en el cuello
+      const neckScarf = scene.add
+        .rectangle(0, -61, 20, 5, hatColor, 0.95)
+        .setStrokeStyle(1, 0xffffff, 0.85);
+      const scarfTail = scene.add
+        .polygon(-10, -56, [0, -3, -8, 9, -2, 11, 4, -1], hatColor, 0.95)
+        .setStrokeStyle(1, 0xffffff, 0.85);
+      this.skinAccessoryGroup.add([hatCone, hatBrim, pomPom]);
+      this.bodyGroup.add([neckScarf, scarfTail]);
+    } else if (skin.accessory === "frostCrown") {
+      const crown = scene.add
+        .polygon(
+          0,
+          -12,
+          [-10, 4, -8, -7, -3, 0, 0, -9, 3, 0, 8, -7, 10, 4],
+          0xa5f3fc,
+          0.95
+        )
+        .setStrokeStyle(1.5, 0x0284c7, 1);
+      const gem = scene.add.circle(0, -13, 2.2, 0xffffff, 1);
+      const frostScarf = scene.add
+        .rectangle(0, -61, 20, 4.5, 0x0ea5e9, 0.9)
+        .setStrokeStyle(1, 0xe0f2fe, 0.9);
+      this.skinAccessoryGroup.add([crown, gem]);
+      this.bodyGroup.add(frostScarf);
+    } else if (skin.accessory === "goldHalo") {
+      const halo = scene.add
+        .ellipse(0, -17, 22, 6.5, this.accentHex, 0.15)
+        .setStrokeStyle(2.5, this.accentHex, 1);
+      const innerHalo = scene.add
+        .ellipse(0, -17, 16, 4.2, 0xffffff, 0)
+        .setStrokeStyle(1, 0xffffff, 0.85);
+      this.skinAccessoryGroup.add([halo, innerHalo]);
+    }
+
+    this.headGroup.add(this.skinAccessoryGroup);
   }
 
   private buildEquippedArtifactsVisuals(scene: Phaser.Scene): void {
@@ -412,6 +510,64 @@ export class FighterEntity {
 
   public get isGrounded(): boolean {
     return this.y >= GROUND_Y - 0.5;
+    // Aplicar accesorio y aura visual de skin equipada
+    this.applySkin(this.skinId);
+  }
+
+  public applySkin(skinId?: string): void {
+    const skin = getSkinById(this.fighter.id, skinId);
+    this.skinId = skin.id;
+    const accent = Phaser.Display.Color.HexStringToColor(skin.accentColor).color;
+    const aura = Phaser.Display.Color.HexStringToColor(skin.auraColor).color;
+    const primary =
+      skin.rarity === "base"
+        ? 0x111726
+        : Phaser.Display.Color.HexStringToColor(skin.primaryColor).color;
+
+    this.accentHex = accent;
+    this.primaryHex = primary;
+    this.torso.setFillStyle(primary, 1).setStrokeStyle(1.8, accent, 0.95);
+    this.chestCoreGlow.setFillStyle(accent, 0.35);
+    this.chestCore.setStrokeStyle(1.5, accent, 1);
+    this.visor.setFillStyle(accent, 1);
+    this.scarfSegments.forEach((seg, idx) => {
+      if (idx < 2) seg.setFillStyle(accent, 0.9 - idx * 0.15);
+    });
+
+    if (skin.rarity !== "base") {
+      this.auraRing.setStrokeStyle(2.5, aura, 0.55);
+      this.auraRing.setFillStyle(aura, 0.09);
+      this.auraRing.setVisible(true);
+    }
+
+    if (this.skinAccessoryGroup) {
+      this.skinAccessoryGroup.destroy(true);
+      this.skinAccessoryGroup = null;
+    }
+
+    const scene = this.headGroup.scene;
+    if (!scene || skin.accessory === "none") return;
+
+    const accGroup = scene.add.container(0, -11);
+    if (skin.accessory === "santaHat") {
+      const brim = scene.add.rectangle(0, 0, 20, 4.5, 0xf8fafc);
+      const cone = scene.add.polygon(0, -6, [-8, 4, 8, 4, -2, -10], 0xdc2626);
+      const pom = scene.add.circle(-2, -14, 3.2, 0xffffff);
+      accGroup.add([cone, brim, pom]);
+    } else if (skin.accessory === "frostCrown") {
+      const crown = scene.add
+        .polygon(0, -3, [-9, 4, -6, -5, -2, 0, 0, -7, 2, 0, 6, -5, 9, 4], 0x38bdf8)
+        .setStrokeStyle(1.2, 0xe0f2fe, 0.95);
+      accGroup.add(crown);
+    } else if (skin.accessory === "goldHalo") {
+      const halo = scene.add
+        .ellipse(0, -6, 18, 5, aura, 0.15)
+        .setStrokeStyle(1.8, aura, 0.95);
+      accGroup.add(halo);
+    }
+
+    this.skinAccessoryGroup = accGroup;
+    this.headGroup.add(accGroup);
   }
 
   public applyEquippedArtifacts(ids: string[]): void {
@@ -422,12 +578,34 @@ export class FighterEntity {
     );
   }
 
+  public applyUpgradeLevels(levels?: Partial<FighterUpgradeLevels> | null): void {
+    const prevMaxHp = this.maxHp;
+    this.upgradeLevels = normalizeUpgradeLevels(levels);
+    this.upgradeMults = computeUpgradeMultipliers(this.upgradeLevels);
+    const nextMaxHp = Math.round(
+      this.fighter.stats.hp * 2 * this.upgradeMults.hpMult
+    );
+    if (nextMaxHp !== prevMaxHp) {
+      const ratio = prevMaxHp > 0 ? this.hp / prevMaxHp : 1;
+      this.maxHp = nextMaxHp;
+      this.hp = Math.round(nextMaxHp * ratio);
+    }
+  }
+
   public getMoveSpeed(): number {
-    return (155 + this.fighter.stats.speed * 2.35) * this.artifactBonuses.speedMult;
+    return (
+      (155 + this.fighter.stats.speed * 2.35) *
+      this.artifactBonuses.speedMult *
+      this.upgradeMults.speedMult
+    );
   }
 
   public getBasePower(): number {
-    return (7 + this.fighter.stats.power * 0.15) * this.artifactBonuses.damageMult;
+    return (
+      (7 + this.fighter.stats.power * 0.15) *
+      this.artifactBonuses.damageMult *
+      this.upgradeMults.powerMult
+    );
   }
 
   public getDefenseFactor(): number {

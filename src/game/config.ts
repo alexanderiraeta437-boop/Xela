@@ -1,4 +1,9 @@
-import type { AIDifficulty, CombatAction, FightMode } from "@/types";
+import type {
+  AIDifficulty,
+  CombatAction,
+  FightMode,
+  FighterUpgradeLevels,
+} from "@/types";
 import type { HudSnapshot, VirtualControlsState } from "@/stores/useGameStore";
 
 export const ARENA_WIDTH = 960;
@@ -61,6 +66,7 @@ export const ATTACK_DATA: Record<"light" | "heavy" | "special", AttackFrameData>
 export interface MatchRuntimeConfig {
   mode: FightMode;
   difficulty: AIDifficulty;
+  isPractice?: boolean;
   roomCode: string | null;
   role: "host" | "guest" | null;
   playerFighterId: string;
@@ -68,6 +74,8 @@ export interface MatchRuntimeConfig {
   playerUid: string;
   opponentName: string;
   playerEquippedArtifacts?: string[];
+  playerFighterUpgrades?: FighterUpgradeLevels;
+  playerSkinId?: string;
   getVirtualControls: () => VirtualControlsState;
   onHudUpdate: (partial: Partial<HudSnapshot>) => void;
   onMatchEnd: (payload: {

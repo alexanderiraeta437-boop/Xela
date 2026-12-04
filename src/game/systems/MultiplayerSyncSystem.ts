@@ -62,6 +62,8 @@ export class MultiplayerSyncSystem {
       hitSeq: local.hitSeq,
       round: currentRound,
       equippedArtifacts: local.equippedArtifactIds,
+      fighterUpgrades: local.upgradeLevels,
+      skinId: local.skinId,
       updatedAt: Date.now(),
     };
 
@@ -89,6 +91,14 @@ export class MultiplayerSyncSystem {
         this.appliedRemoteArtifactsKey = key;
         opponent.applyEquippedArtifacts(remote.equippedArtifacts);
       }
+    }
+
+    if (remote.fighterUpgrades) {
+      opponent.applyUpgradeLevels(remote.fighterUpgrades);
+    }
+
+    if (remote.skinId && remote.skinId !== opponent.skinId) {
+      opponent.applySkin(remote.skinId);
     }
 
     // Interpolación suave de posición para evitar saltos bruscos por latencia

@@ -35,9 +35,10 @@ function FightContent() {
         setMatchConfig({
           mode: "ai",
           difficulty: diff,
+          isPractice,
           playerFighterId: p1,
           opponentFighterId: p2,
-          opponentName: isPractice ? `Práctica vs ${oppChar.name}` : `IA ${oppChar.name}`,
+          opponentName: isPractice ? `Práctica (${oppChar.name})` : `IA ${oppChar.name}`,
         });
       } else if (paramMode === "multiplayer") {
         const rawRoom = searchParams.get("room");

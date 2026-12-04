@@ -1,4 +1,10 @@
-import React, { useId } from "react";
+"use client";
+
+import React, { useId, useState } from "react";
+import {
+  CHRISTMAS_PROMO_IMAGE_PATH,
+  isWinterEventActive,
+} from "@/lib/winterEvent";
 import { cn } from "@/lib/utils";
 
 export type GameLogoSize = "xs" | "sm" | "md" | "lg" | "xl";
@@ -38,6 +44,20 @@ export function GameEmblem({
   ariaLabel?: string;
 }) {
   const uid = useId().replace(/:/g, "");
+  const [promoError, setPromoError] = useState(false);
+  const isChristmas = isWinterEventActive();
+
+  if (isChristmas && !promoError) {
+    return (
+      <img
+        src={CHRISTMAS_PROMO_IMAGE_PATH}
+        alt={`${ariaLabel} - Edición Navidad`}
+        onError={() => setPromoError(true)}
+        className={cn("block shrink-0 object-contain", className)}
+      />
+    );
+  }
+
   const metalGradId = `metal-${uid}`;
   const bevelGradId = `bevel-${uid}`;
   const cyanBladeId = `cyan-${uid}`;
